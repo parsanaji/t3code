@@ -1,43 +1,8 @@
-import { type CSSProperties, useEffect, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, useState } from "react";
 
-import { chatBackgroundImages } from "~/chatBackgroundImages";
-import { createChatBackgroundImageUrlSource } from "~/chatBackgroundImageUrl.logic";
+import { useChatBackgroundImage } from "~/hooks/useChatBackgroundImage";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-
-const chatBackgroundImageUrl = createChatBackgroundImageUrlSource({
-  load: (id) => chatBackgroundImages.load(id),
-  // The load event, not decode(): decode() settles on a rendered frame, so in a
-  // window that opens hidden it never does and the background never appears.
-  preload: (url) =>
-    new Promise((resolve, reject) => {
-      const image = new Image();
-      image.addEventListener("load", () => resolve(), { once: true });
-      image.addEventListener(
-        "error",
-        () => reject(new Error("The chat background image could not be read.")),
-        { once: true },
-      );
-      image.src = url;
-    }),
-  createObjectUrl: (blob) => URL.createObjectURL(blob),
-  revokeObjectUrl: (url) => URL.revokeObjectURL(url),
-});
-
-/** Object URL of the chosen chat background, or null when there is none to show. */
-export function useChatBackgroundImageUrl(id: string | null): string | null {
-  const snapshot = useSyncExternalStore(
-    chatBackgroundImageUrl.subscribe,
-    chatBackgroundImageUrl.getSnapshot,
-  );
-  // oxlint-disable-next-line t3code/react-effect-budget -- Loads the chosen image out of IndexedDB into the shared object URL.
-  useEffect(() => {
-    void chatBackgroundImageUrl.show(id);
-  }, [id]);
-  // Only the chosen image: after a change made while the chat was closed, the
-  // replaced image must not flash up while the new one loads.
-  return snapshot.id === id ? snapshot.url : null;
-}
 
 /**
  * The chosen image behind the conversation, drawn at the chosen strength over
@@ -49,7 +14,10 @@ export function ChatBackgroundLayer() {
   const imageId = useClientSettings((settings) => settings.chatBackgroundImageId);
   const opacity = useClientSettings((settings) => settings.chatBackgroundOpacity);
   const blur = useClientSettings((settings) => settings.chatBackgroundBlur);
-  const url = useChatBackgroundImageUrl(imageId);
+  const image = useChatBackgroundImage(imageId);
+  // Only the chosen image: after a change made while the chat was closed, the
+  // replaced image must not flash up while the new one loads.
+  const url = image.status === "ready" ? image.url : null;
   // An image already up when the chat remounts (a thread switch) stays put;
   // only one that arrives later fades in.
   const [urlAtMount] = useState(url);

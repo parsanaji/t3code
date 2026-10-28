@@ -148,6 +148,19 @@ describe("searchSettings", () => {
     const ids = SETTINGS_SEARCH_ITEMS.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
+
+  it("finds the chat background by what people call it, and lands on its section", () => {
+    expect(searchSettings("wallpaper").map((item) => item.id)).toEqual([
+      "chat-background",
+      "setting-chat-background-opacity",
+      "setting-chat-background-blur",
+    ]);
+    expect(searchSettings("background blur")[0]).toMatchObject({
+      id: "setting-chat-background-blur",
+      to: "/settings/appearance",
+      targetId: "appearance-chat-background",
+    });
+  });
 });
 
 describe("settings search targets", () => {

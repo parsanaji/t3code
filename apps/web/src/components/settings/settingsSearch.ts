@@ -314,6 +314,29 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["wide full width column layout messages composer monitor"],
   },
   {
+    id: "chat-background",
+    title: "Background image",
+    to: "/settings/appearance",
+    searchTerms: ["chat wallpaper picture photo custom behind conversation messages"],
+  },
+  {
+    // Prefixed because the slider control already owns the `chat-background-opacity` id.
+    id: "setting-chat-background-opacity",
+    title: "Background opacity",
+    to: "/settings/appearance",
+    searchTerms: ["chat wallpaper picture photo strength faded readable"],
+    // Shown only once an image is chosen; the section is the stable destination.
+    targetId: "appearance-chat-background",
+  },
+  {
+    // Prefixed because the slider control already owns the `chat-background-blur` id.
+    id: "setting-chat-background-blur",
+    title: "Background blur",
+    to: "/settings/appearance",
+    searchTerms: ["chat wallpaper picture photo soften blurry"],
+    targetId: "appearance-chat-background",
+  },
+  {
     id: "math-rendering",
     title: "Render math",
     to: "/settings/appearance",

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createChatBackgroundImageUrlSource } from "./chatBackgroundImageUrl.logic";
+import {
+  createChatBackgroundImageUrlSource,
+  readChatBackgroundImageState,
+} from "./chatBackgroundImageUrl.logic";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -211,5 +214,35 @@ describe("chat background image URL", () => {
     await source.show("bg-1");
 
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe("chat background image state", () => {
+  it("is none when no image is chosen", () => {
+    expect(readChatBackgroundImageState({ id: "bg-1", url: "blob:1" }, null)).toEqual({
+      status: "none",
+    });
+  });
+
+  it("is loading until the snapshot is about the chosen image", () => {
+    expect(readChatBackgroundImageState({ id: null, url: null }, "bg-1")).toEqual({
+      status: "loading",
+    });
+    expect(readChatBackgroundImageState({ id: "bg-1", url: "blob:1" }, "bg-2")).toEqual({
+      status: "loading",
+    });
+  });
+
+  it("is ready with the URL of the chosen image", () => {
+    expect(readChatBackgroundImageState({ id: "bg-1", url: "blob:1" }, "bg-1")).toEqual({
+      status: "ready",
+      url: "blob:1",
+    });
+  });
+
+  it("is missing when the chosen image could not be shown", () => {
+    expect(readChatBackgroundImageState({ id: "bg-1", url: null }, "bg-1")).toEqual({
+      status: "missing",
+    });
   });
 });

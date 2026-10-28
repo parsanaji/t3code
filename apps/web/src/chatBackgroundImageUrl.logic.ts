@@ -22,6 +22,24 @@ export interface ChatBackgroundImageUrlSource {
   show(id: string | null): Promise<void>;
 }
 
+export type ChatBackgroundImageState =
+  | { readonly status: "none" }
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly url: string }
+  /** This client does not hold the chosen image, or cannot read it. */
+  | { readonly status: "missing" };
+
+/** What the snapshot says about the image with this id. */
+export function readChatBackgroundImageState(
+  snapshot: ChatBackgroundImageUrlSnapshot,
+  id: string | null,
+): ChatBackgroundImageState {
+  if (id === null) return { status: "none" };
+  // Until the snapshot is about this image, it still shows the one before.
+  if (snapshot.id !== id) return { status: "loading" };
+  return snapshot.url === null ? { status: "missing" } : { status: "ready", url: snapshot.url };
+}
+
 const NO_BACKGROUND: ChatBackgroundImageUrlSnapshot = { id: null, url: null };
 
 export function createChatBackgroundImageUrlSource({
