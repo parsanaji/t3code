@@ -373,6 +373,7 @@ import {
   type LocalThreadErrorEntry,
   makeThreadErrorSetter,
 } from "./ChatView.logic";
+import { isCompactCommandText, providerCompactAcceptsInstructions } from "./chat/compactCommand";
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
@@ -1336,12 +1337,17 @@ export default function ChatView(props: ChatViewProps) {
   const latestServerUserItem = serverVisibleTurnItems.findLast(
     (row) => row.item.type === "user_message",
   )?.item;
+  // Claude compacts on `/compact <instructions>` too, so that form gets the
+  // Compacting label and not a generic Working header.
+  const compactAcceptsInstructions = providerCompactAcceptsInstructions(selectedProvider);
   const compactRequestIsActive =
     (isSendBusy &&
       optimisticCompactionMessage !== undefined &&
-      isCompactCommandMessage(optimisticCompactionMessage)) ||
+      isCompactCommandMessage(optimisticCompactionMessage, compactAcceptsInstructions)) ||
     (latestServerUserItem?.type === "user_message" &&
-      latestServerUserItem.text.trim().toLowerCase() === "/compact" &&
+      isCompactCommandText(latestServerUserItem.text, {
+        acceptsInstructions: compactAcceptsInstructions,
+      }) &&
       latestServerUserItem.attachments.length === 0 &&
       latestServerUserItem.runId === activeActivityRun?.runId &&
       !isLatestRunSettled(activeActivityRun, activeRuntime));

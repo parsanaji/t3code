@@ -104,6 +104,7 @@ import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../providerInstances";
+import { isCompactCommandText } from "./chat/compactCommand";
 
 type ThreadProjection = EnvironmentThread["projection"];
 type ThreadStructureRow = ThreadStructure["visibleTurnItems"][number];
@@ -1315,9 +1316,15 @@ export function formatOutgoingPrompt(params: {
   return applyClaudePromptEffortPrefix(params.text, promptEffort);
 }
 
-export function isCompactCommandMessage(message: ChatMessage): boolean {
-  const text = message.text.trim().toLowerCase();
-  return message.role === "user" && text === "/compact" && !message.attachments?.length;
+export function isCompactCommandMessage(
+  message: ChatMessage,
+  acceptsInstructions: boolean,
+): boolean {
+  return (
+    message.role === "user" &&
+    !message.attachments?.length &&
+    isCompactCommandText(message.text, { acceptsInstructions })
+  );
 }
 
 // Errors surface through two maps (draft-keyed and thread-keyed) whose entries
