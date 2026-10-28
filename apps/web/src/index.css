@@ -2598,3 +2598,12 @@ code {
     }
   }
 }
+
+/* A chat background shows through the conversation's own surfaces, including the
+   placeholder held during a thread switch. The chat root keeps the theme
+   background beneath, so nothing punches through to the window chrome.
+   Unlayered so it outranks the bg-background utility. */
+[data-chat-canvas]:has(> [data-chat-background])
+  :is([data-chat-messages], [data-timeline-loading]) {
+  background-color: transparent;
+}
