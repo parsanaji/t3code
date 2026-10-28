@@ -99,6 +99,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 import { chatBackgroundChoice } from "../../chatBackgroundChoice";
+import { getClientSettings } from "../../hooks/useSettings";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: "Wait for the full response",
@@ -666,9 +667,21 @@ export function useSettingsRestore(onRestored?: () => void) {
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
-    // Cleared apart from the patch: deleting the stored image needs the id the
-    // settings still name.
-    if (settings.chatBackgroundImageId !== null) void chatBackgroundChoice.clear();
+    // Cleared apart from the patch, after any image still being saved, so the
+    // stored image is deleted once nothing names it. Checked live, like the
+    // theme: an image may have been chosen while the dialog was open.
+    if (getClientSettings().chatBackgroundImageId !== null) {
+      void chatBackgroundChoice.clear().then((cleared) => {
+        if (cleared) return;
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Couldn’t remove the chat background",
+            description: "Try again.",
+          }),
+        );
+      });
+    }
     onRestored?.();
   };
 

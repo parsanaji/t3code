@@ -30,29 +30,58 @@ export function ChatBackgroundSettingsSection() {
   const imageId = settings.chatBackgroundImageId;
   // Also loads the image ahead of the chat, so it is up the moment the chat opens.
   const image = useChatBackgroundImage(imageId);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chooseButtonRef = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState<"choose" | "remove" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isDropTarget, setIsDropTarget] = useState(false);
 
-  const choose = async (file: File) => {
-    setPending("choose");
+  /**
+   * Runs a change with the buttons disabled; `change` resolves with the error to
+   * show, if any. Disabling the focused button drops keyboard focus to the page,
+   * so it comes back afterwards, unless the user has moved it on meanwhile.
+   */
+  const runChange = async (
+    kind: "choose" | "remove",
+    change: () => Promise<string | null>,
+    unexpectedError: string,
+  ) => {
+    const focused = document.activeElement;
+    const hadFocus = focused instanceof HTMLElement && !!controlsRef.current?.contains(focused);
+    setPending(kind);
     setError(null);
-    const result = await chatBackgroundChoice.choose(file);
-    setPending(null);
-    if (!result.ok) setError(describeChatBackgroundFailure(result.reason, file.name));
+    try {
+      setError(await change());
+    } catch (cause) {
+      console.error("Could not change the chat background.", cause);
+      setError(unexpectedError);
+    } finally {
+      // Re-enabled right away, so focus can land on it below.
+      flushSync(() => setPending(null));
+      const lostFocus = document.activeElement === null || document.activeElement === document.body;
+      // The remove button is gone after a removal; Choose stands in for it.
+      if (hadFocus && lostFocus) (focused.isConnected ? focused : chooseButtonRef.current)?.focus();
+    }
   };
 
-  const remove = async () => {
-    setPending("remove");
-    setError(null);
-    const removed = await chatBackgroundChoice.clear();
-    // Re-enabled right away, so focus can land on it below.
-    flushSync(() => setPending(null));
-    // The remove button is gone now; keep keyboard focus in the row.
-    if (removed) chooseButtonRef.current?.focus();
-    else setError("The background could not be removed. Try again.");
+  const choose = (file: File) =>
+    runChange(
+      "choose",
+      async () => {
+        const result = await chatBackgroundChoice.choose(file);
+        return result.ok ? null : describeChatBackgroundFailure(result.reason, file.name);
+      },
+      describeChatBackgroundFailure("not-saved", file.name),
+    );
+
+  const remove = () => {
+    const failure = "The background could not be removed. Try again.";
+    return runChange(
+      "remove",
+      async () => ((await chatBackgroundChoice.clear()) ? null : failure),
+      failure,
+    );
   };
 
   const status = error ? (
@@ -60,7 +89,7 @@ export function ChatBackgroundSettingsSection() {
       {error}
     </p>
   ) : image.status === "missing" ? (
-    "This image is not on this device any more. Choose one to show it here."
+    "This image could not be loaded on this device. Choose one to show it here."
   ) : null;
 
   return (
@@ -70,9 +99,18 @@ export function ChatBackgroundSettingsSection() {
         description="Show a picture behind the conversation. It stays on this device."
         status={status}
         control={
-          <div className="flex items-center gap-2">
+          <div ref={controlsRef} className="flex items-center gap-2">
             <ChatBackgroundPreview
-              url={image.status === "ready" ? image.url : null}
+              // A replaced image stays up until the new one has loaded, so the
+              // preview never blinks empty in between.
+              url={
+                image.status === "ready"
+                  ? image.url
+                  : image.status === "loading"
+                    ? image.previousUrl
+                    : null
+              }
+              empty={image.status === "none" || image.status === "missing"}
               opacity={settings.chatBackgroundOpacity}
               blur={settings.chatBackgroundBlur}
               isDropTarget={isDropTarget}
@@ -81,7 +119,11 @@ export function ChatBackgroundSettingsSection() {
                 event.preventDefault();
                 setIsDropTarget(true);
               }}
-              onDragLeave={() => setIsDropTarget(false)}
+              onDragLeave={(event) => {
+                // Ignore moves between children of the drop zone.
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                setIsDropTarget(false);
+              }}
               onDrop={(event) => {
                 if (!hasFiles(event)) return;
                 event.preventDefault();
@@ -200,6 +242,7 @@ export function ChatBackgroundSettingsSection() {
 /** A small chat over the picture, at the chosen strength, to judge readability. */
 function ChatBackgroundPreview({
   url,
+  empty,
   opacity,
   blur,
   isDropTarget,
@@ -208,19 +251,22 @@ function ChatBackgroundPreview({
   onDrop,
 }: {
   url: string | null;
+  /** No picture to show: none is chosen, or this device cannot load it. */
+  empty: boolean;
   opacity: number;
   blur: number;
   isDropTarget: boolean;
   onDragOver: (event: DragEvent<HTMLDivElement>) => void;
-  onDragLeave: () => void;
+  onDragLeave: (event: DragEvent<HTMLDivElement>) => void;
   onDrop: (event: DragEvent<HTMLDivElement>) => void;
 }) {
   return (
     <div
       aria-hidden
+      data-chat-background-preview=""
       className={cn(
         "relative h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-border bg-background shadow-xs/5",
-        url === null && "border-dashed",
+        empty && "border-dashed",
         isDropTarget && "ring-2 ring-ring ring-inset",
       )}
       style={
@@ -234,7 +280,7 @@ function ChatBackgroundPreview({
       onDrop={onDrop}
     >
       {url === null ? (
-        <ImageIcon className="absolute inset-0 m-auto size-4 text-muted-foreground/60" />
+        empty && <ImageIcon className="absolute inset-0 m-auto size-4 text-muted-foreground/60" />
       ) : (
         <>
           <span

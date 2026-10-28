@@ -125,6 +125,7 @@ describe("chat background images", () => {
   });
 
   it("reports an image too large to downscale without storing it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { store, storage } = createStore({
       measure: async () => ({ width: 20_000, height: 20_000 }),
       downscale: async () => {
@@ -137,6 +138,11 @@ describe("chat background images", () => {
       reason: "too-large",
     });
     expect(await storage.keys()).toEqual([]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      "Could not shrink the chat background image.",
+      expect.objectContaining({ message: "Canvas allocation failed." }),
+    );
+    warn.mockRestore();
   });
 
   it("stores what the shared image pipeline produced, not the original file", async () => {
@@ -182,6 +188,7 @@ describe("chat background images", () => {
   });
 
   it("reports a pipeline that throws as unreadable", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { store, storage } = createStore({
       prepare: async () => {
         throw new Error("Decoder crashed.");
@@ -190,6 +197,11 @@ describe("chat background images", () => {
 
     expect(await store.save(image())).toEqual({ ok: false, reason: "unreadable" });
     expect(await storage.keys()).toEqual([]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      "Could not read the picked chat background image.",
+      expect.objectContaining({ message: "Decoder crashed." }),
+    );
+    warn.mockRestore();
   });
 
   it.each(["too-large", "unreadable"] as const)(
@@ -203,6 +215,7 @@ describe("chat background images", () => {
   );
 
   it("reports an image that cannot be decoded as unreadable", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { store, storage } = createStore({
       measure: async () => {
         throw new Error("The source image could not be decoded.");
@@ -211,9 +224,12 @@ describe("chat background images", () => {
 
     expect(await store.save(image("broken.jpg"))).toEqual({ ok: false, reason: "unreadable" });
     expect(await storage.keys()).toEqual([]);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
   });
 
   it("reports a storage failure, such as a full disk", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const storage = createMemoryStorage();
     const { store } = createStore({
       storage: {
@@ -225,6 +241,11 @@ describe("chat background images", () => {
     });
 
     expect(await store.save(image())).toEqual({ ok: false, reason: "storage" });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      "Could not store the chat background image.",
+      expect.objectContaining({ name: "QuotaExceededError" }),
+    );
+    warn.mockRestore();
   });
 
   it("loads nothing for an id it does not hold", async () => {
@@ -266,6 +287,16 @@ describe("chat background images", () => {
     await store.prune("bg-2");
 
     expect(await storage.keys()).toEqual(["bg-2"]);
+  });
+
+  it("prunes every image when none is in use", async () => {
+    const { store, storage } = createStore({});
+    await store.save(image("one.jpg"));
+    await store.save(image("two.jpg"));
+
+    await store.prune(null);
+
+    expect(await storage.keys()).toEqual([]);
   });
 
   it("keeps pruning past an image it cannot delete", async () => {

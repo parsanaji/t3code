@@ -33,11 +33,11 @@ const storedImage = (id: string): ChatBackgroundImage => ({
 function createChoice(
   overrides: {
     save?: (file: File) => Promise<SaveChatBackgroundImageResult>;
-    setImageId?: (id: string | null) => Promise<string | null>;
+    setImageId?: (id: string | null) => Promise<void>;
+    exclusive?: <A>(change: () => Promise<A>) => Promise<A>;
   } = {},
 ) {
   const events: string[] = [];
-  let currentId: string | null = "bg-old";
   let nextId = 0;
   const save = vi.fn(
     overrides.save ??
@@ -51,18 +51,21 @@ function createChoice(
     overrides.setImageId ??
       (async (id: string | null) => {
         events.push(`set ${id}`);
-        const previous = currentId;
-        currentId = id;
-        return previous;
       }),
   );
-  const prune = vi.fn(async (keepId: string) => {
-    events.push(`prune all but ${keepId}`);
+  const prune = vi.fn(async (keepId: string | null) => {
+    events.push(keepId === null ? "prune all" : `prune all but ${keepId}`);
   });
   const remove = vi.fn(async (id: string) => {
     events.push(`remove ${id}`);
   });
-  const choice = createChatBackgroundChoice({ save, setImageId, prune, remove });
+  const choice = createChatBackgroundChoice({
+    save,
+    setImageId,
+    prune,
+    remove,
+    exclusive: overrides.exclusive ?? ((change) => change()),
+  });
   return { choice, events, save, setImageId, prune, remove };
 }
 
@@ -104,25 +107,17 @@ describe("choosing a chat background", () => {
 });
 
 describe("clearing the chat background", () => {
-  it("names no image in settings, then deletes the one it replaced", async () => {
+  it("names no image in settings, then deletes every stored image", async () => {
     const { choice, events } = createChoice();
 
     await expect(choice.clear()).resolves.toBe(true);
 
-    expect(events).toEqual(["set null", "remove bg-old"]);
-  });
-
-  it("deletes nothing when no image was chosen", async () => {
-    const { choice, remove } = createChoice({ setImageId: async () => null });
-
-    await expect(choice.clear()).resolves.toBe(true);
-
-    expect(remove).not.toHaveBeenCalled();
+    expect(events).toEqual(["set null", "prune all"]);
   });
 
   it("keeps the image when settings cannot be saved", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { choice, remove } = createChoice({
+    const { choice, prune } = createChoice({
       setImageId: async () => {
         throw new Error("disk full");
       },
@@ -130,7 +125,7 @@ describe("clearing the chat background", () => {
 
     await expect(choice.clear()).resolves.toBe(false);
 
-    expect(remove).not.toHaveBeenCalled();
+    expect(prune).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledOnce();
     warn.mockRestore();
   });
@@ -167,7 +162,34 @@ describe("overlapping changes", () => {
       "set bg-2",
       "prune all but bg-2",
       "set null",
-      "remove bg-2",
+      "prune all",
+    ]);
+  });
+
+  it("holds the cross-window lock for each whole change", async () => {
+    const { choice, events } = createChoice({
+      exclusive: async (change) => {
+        events.push("lock");
+        try {
+          return await change();
+        } finally {
+          events.push("unlock");
+        }
+      },
+    });
+
+    await Promise.all([choice.choose(file()), choice.clear()]);
+
+    expect(events).toEqual([
+      "lock",
+      "save bg-1",
+      "set bg-1",
+      "prune all but bg-1",
+      "unlock",
+      "lock",
+      "set null",
+      "prune all",
+      "unlock",
     ]);
   });
 
@@ -188,6 +210,24 @@ describe("overlapping changes", () => {
 
     await expect(first).rejects.toThrow("unexpected");
     await expect(second).resolves.toEqual({ ok: true });
+  });
+
+  it("keeps going after a clear cannot save settings", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let writes = 0;
+    const { choice } = createChoice({
+      setImageId: async () => {
+        writes += 1;
+        if (writes === 1) throw new Error("disk full");
+      },
+    });
+
+    const cleared = choice.clear();
+    const chosen = choice.choose(file());
+
+    await expect(cleared).resolves.toBe(false);
+    await expect(chosen).resolves.toEqual({ ok: true });
+    warn.mockRestore();
   });
 });
 

@@ -31,6 +31,10 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   useScopedSettings: (() => state.settings!) as never,
   useUpdateScopedSettings: () => state.update,
 }));
+vi.mock(import("../../hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  getClientSettings: () => state.settings!,
+}));
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }) as never,
@@ -39,6 +43,7 @@ vi.mock(import("../../chatBackgroundChoice"), () => ({
   chatBackgroundChoice: { clear: state.clearChatBackground } as never,
 }));
 
+import { toastManager } from "../ui/toast";
 import { useSettingsRestore } from "./SettingsPanels";
 
 type SettingsRestore = ReturnType<typeof useSettingsRestore>;
@@ -51,8 +56,8 @@ function Probe(props: { onResult: (restore: SettingsRestore) => void }) {
 function setup(settings: UnifiedSettings) {
   vi.clearAllMocks();
   state.settings = settings;
-  state.confirm.mockResolvedValue(true);
-  state.clearChatBackground.mockResolvedValue(true);
+  state.confirm.mockReset().mockResolvedValue(true);
+  state.clearChatBackground.mockReset().mockResolvedValue(true);
 }
 
 async function renderRestore() {
@@ -89,7 +94,38 @@ describe("restoring the chat background settings", () => {
     await act(() => screen.restore.restoreDefaults());
 
     expect(state.clearChatBackground).toHaveBeenCalledOnce();
-    // Cleared by the removal, which needs the id the settings still name.
+    // Cleared after the patch, by the removal, which also deletes the stored image.
     expect(state.update.mock.calls[0]?.[0]).not.toHaveProperty("chatBackgroundImageId");
+    expect(state.update.mock.invocationCallOrder[0]).toBeLessThan(
+      state.clearChatBackground.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("removes a chat background chosen while the dialog was open", async () => {
+    setup({ ...DEFAULT_UNIFIED_SETTINGS, chatBackgroundBlur: 12 });
+    state.confirm.mockImplementation(async () => {
+      state.settings = { ...state.settings!, chatBackgroundImageId: "chat-background-2" };
+      return true;
+    });
+    await using screen = await renderRestore();
+
+    await act(() => screen.restore.restoreDefaults());
+
+    expect(state.clearChatBackground).toHaveBeenCalledOnce();
+  });
+
+  it("says so when the chat background could not be removed", async () => {
+    setup({ ...DEFAULT_UNIFIED_SETTINGS, chatBackgroundImageId: "chat-background-1" });
+    state.clearChatBackground.mockResolvedValue(false);
+    await using screen = await renderRestore();
+    using addToast = vi.spyOn(toastManager, "add").mockImplementation(() => "toast-1");
+
+    await act(() => screen.restore.restoreDefaults());
+
+    await vi.waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Couldn’t remove the chat background" }),
+      ),
+    );
   });
 });

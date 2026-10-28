@@ -112,7 +112,8 @@ export function createChatBackgroundImageStore(dependencies: {
         }
         blob = prepared.file;
         size = await dependencies.measure(blob);
-      } catch {
+      } catch (cause) {
+        console.warn("Could not read the picked chat background image.", cause);
         return { ok: false, reason: "unreadable" };
       }
 
@@ -121,7 +122,8 @@ export function createChatBackgroundImageStore(dependencies: {
         try {
           blob = await dependencies.downscale(blob, fitted);
           size = fitted;
-        } catch {
+        } catch (cause) {
+          console.warn("Could not shrink the chat background image.", cause);
           return { ok: false, reason: "too-large" };
         }
       }
@@ -136,7 +138,8 @@ export function createChatBackgroundImageStore(dependencies: {
       };
       try {
         await storage.put(image);
-      } catch {
+      } catch (cause) {
+        console.warn("Could not store the chat background image.", cause);
         return { ok: false, reason: "storage" };
       }
       return { ok: true, image };
@@ -160,11 +163,11 @@ export function createChatBackgroundImageStore(dependencies: {
     },
 
     /**
-     * Drops every stored image but `keepId`. Call it only once client settings
-     * have hydrated and saved `keepId`: the decoded defaults name no image, and
-     * pruning against them would delete the user's.
+     * Drops every stored image but `keepId`, or all of them for null. Call it
+     * only once client settings have hydrated and saved `keepId`: the decoded
+     * defaults name no image, and pruning against them would delete the user's.
      */
-    prune: async (keepId: string): Promise<void> => {
+    prune: async (keepId: string | null): Promise<void> => {
       let ids: ReadonlyArray<string>;
       try {
         ids = await storage.keys();

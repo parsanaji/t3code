@@ -224,12 +224,14 @@ describe("chat background image state", () => {
     });
   });
 
-  it("is loading until the snapshot is about the chosen image", () => {
+  it("is loading until the snapshot is about the chosen image, with the one still shown", () => {
     expect(readChatBackgroundImageState({ id: null, url: null }, "bg-1")).toEqual({
       status: "loading",
+      previousUrl: null,
     });
     expect(readChatBackgroundImageState({ id: "bg-1", url: "blob:1" }, "bg-2")).toEqual({
       status: "loading",
+      previousUrl: "blob:1",
     });
   });
 

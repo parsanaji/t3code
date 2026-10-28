@@ -24,7 +24,8 @@ export interface ChatBackgroundImageUrlSource {
 
 export type ChatBackgroundImageState =
   | { readonly status: "none" }
-  | { readonly status: "loading" }
+  /** `previousUrl`: the image still on screen until this one has loaded. */
+  | { readonly status: "loading"; readonly previousUrl: string | null }
   | { readonly status: "ready"; readonly url: string }
   /** This client does not hold the chosen image, or cannot read it. */
   | { readonly status: "missing" };
@@ -36,7 +37,7 @@ export function readChatBackgroundImageState(
 ): ChatBackgroundImageState {
   if (id === null) return { status: "none" };
   // Until the snapshot is about this image, it still shows the one before.
-  if (snapshot.id !== id) return { status: "loading" };
+  if (snapshot.id !== id) return { status: "loading", previousUrl: snapshot.url };
   return snapshot.url === null ? { status: "missing" } : { status: "ready", url: snapshot.url };
 }
 
