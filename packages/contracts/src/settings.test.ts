@@ -210,6 +210,23 @@ describe("ClientSettings quit confirmation", () => {
   });
 });
 
+describe("ClientSettings composer context window", () => {
+  it("defaults on, apart from the legacy meter's stored opt-out", () => {
+    expect(decodeClientSettings({}).composerContextWindowEnabled).toBe(true);
+    expect(
+      decodeClientSettings({ contextWindowMeterEnabled: false }).composerContextWindowEnabled,
+    ).toBe(true);
+    expect(
+      decodeClientSettings({ composerContextWindowEnabled: false }).composerContextWindowEnabled,
+    ).toBe(false);
+    expect(
+      decodeClientSettingsPatch({ composerContextWindowEnabled: false })
+        .composerContextWindowEnabled,
+    ).toBe(false);
+    expect(() => decodeClientSettingsPatch({ composerContextWindowEnabled: "yes" })).toThrow();
+  });
+});
+
 describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
     const grok = ProviderDriverKind.make("grok");

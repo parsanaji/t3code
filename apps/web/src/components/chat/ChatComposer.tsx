@@ -205,6 +205,10 @@ import {
   shouldReserveContextWindowMeter,
 } from "./ContextWindowMeter.logic";
 import {
+  ComposerContextWindowControl,
+  ComposerContextWindowPlaceholder,
+} from "./ComposerContextWindowControl";
+import {
   buildAttachmentVideoPreview,
   buildExpandedImagePreview,
   type ExpandedImagePreview,
@@ -1025,8 +1029,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadModelSelection,
     modelOptionsByInstance,
   );
+  // The legacy ring stays hidden while usage shows beside the access mode, so only one meter shows.
+  const legacyContextWindowMeterEnabled =
+    settings.contextWindowMeterEnabled && !settings.composerContextWindowEnabled;
   const reserveContextWindowMeter = shouldReserveContextWindowMeter({
-    meterEnabled: settings.contextWindowMeterEnabled,
+    meterEnabled: legacyContextWindowMeterEnabled,
+    detailLoading: props.threadSyncPhase === "loading",
+    threadStarted: threadShellHasStarted(props.activeThreadShell),
+    providerReportsContextWindow: selectedProviderStatus
+      ? selectedProviderStatus.reportsContextWindow === true
+      : null,
+  });
+  const reserveComposerContextWindow = shouldReserveContextWindowMeter({
+    meterEnabled: settings.composerContextWindowEnabled,
     detailLoading: props.threadSyncPhase === "loading",
     threadStarted: threadShellHasStarted(props.activeThreadShell),
     providerReportsContextWindow: selectedProviderStatus
@@ -2541,6 +2556,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onModelPickerOpenChange={setIsComposerModelPickerOpen}
       modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
       getModelDisabledReason={getModelDisabledReason}
+      contextWindowControl={
+        settings.composerContextWindowEnabled && activeContextWindow ? (
+          <ComposerContextWindowControl
+            usage={activeContextWindow}
+            size={composerControlsCollapsed ? "xs" : "sm"}
+            modelDisplayName={activeThreadModelDisplayName}
+            compactDisabled={compactDisabled || noProviderAvailable || isSendBusy || isConnecting}
+            compactDisabledReason={resolvedCompactDisabledReason}
+            {...(compactCommandAvailable ? { onCompact: compactThreadContextStable } : {})}
+          />
+        ) : reserveComposerContextWindow ? (
+          <ComposerContextWindowPlaceholder size={composerControlsCollapsed ? "xs" : "sm"} />
+        ) : null
+      }
     />
   );
   // An open approval or question owns the space above the composer. Only a machine problem,
@@ -3777,7 +3806,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     compact={isComposerResting || isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
                     activeContextWindow={
-                      settings.contextWindowMeterEnabled ? activeContextWindow : null
+                      legacyContextWindowMeterEnabled ? activeContextWindow : null
                     }
                     reserveContextWindowMeter={reserveContextWindowMeter}
                     activeThreadModelDisplayName={activeThreadModelDisplayName}

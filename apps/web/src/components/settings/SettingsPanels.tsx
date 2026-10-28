@@ -477,6 +477,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.composerCollapseOnScroll !== DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll
       ? ["Collapse composer on scroll"]
       : []),
+    ...(settings.composerContextWindowEnabled !==
+    DEFAULT_UNIFIED_SETTINGS.composerContextWindowEnabled
+      ? ["Context window usage"]
+      : []),
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
       ? ["Rich text composer"]
       : []),
@@ -596,6 +600,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerCollapseOnScroll: DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll,
+      composerContextWindowEnabled: DEFAULT_UNIFIED_SETTINGS.composerContextWindowEnabled,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
@@ -1150,6 +1155,33 @@ export function ChatSettingsPanel() {
                 updateSettings({ composerCollapseOnScroll: Boolean(checked) })
               }
               aria-label="Collapse composer on scroll"
+            />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("composer-context-window")}
+          description="Show how much of the context window a thread uses, next to the access mode. Hover it for details or to compact."
+          resetAction={
+            settings.composerContextWindowEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.composerContextWindowEnabled ? (
+              <SettingResetButton
+                label="context window usage"
+                onClick={() =>
+                  updateSettings({
+                    composerContextWindowEnabled:
+                      DEFAULT_UNIFIED_SETTINGS.composerContextWindowEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.composerContextWindowEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ composerContextWindowEnabled: Boolean(checked) })
+              }
+              aria-label="Context window usage"
             />
           }
         />

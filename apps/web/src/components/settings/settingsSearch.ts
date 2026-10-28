@@ -531,6 +531,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["composer rest resting scroll wheel conversation timeline shrink minimize"],
   },
   {
+    id: "composer-context-window",
+    title: "Context window usage",
+    to: "/settings/chat",
+    searchTerms: ["composer context window tokens usage meter indicator ring compact full access"],
+  },
+  {
     id: "send-shortcut",
     title: "Send shortcut",
     to: "/settings/chat",
