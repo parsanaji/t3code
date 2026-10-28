@@ -102,6 +102,26 @@ export const GlassOpacity = Schema.Int.check(
 );
 export type GlassOpacity = typeof GlassOpacity.Type;
 const DEFAULT_GLASS_OPACITY: GlassOpacity = 80;
+export const MIN_CHAT_BACKGROUND_OPACITY = 5;
+export const MAX_CHAT_BACKGROUND_OPACITY = 100;
+export const ChatBackgroundOpacity = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_CHAT_BACKGROUND_OPACITY,
+    maximum: MAX_CHAT_BACKGROUND_OPACITY,
+  }),
+);
+export type ChatBackgroundOpacity = typeof ChatBackgroundOpacity.Type;
+const DEFAULT_CHAT_BACKGROUND_OPACITY: ChatBackgroundOpacity = 40;
+export const MIN_CHAT_BACKGROUND_BLUR = 0;
+export const MAX_CHAT_BACKGROUND_BLUR = 40;
+export const ChatBackgroundBlur = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_CHAT_BACKGROUND_BLUR,
+    maximum: MAX_CHAT_BACKGROUND_BLUR,
+  }),
+);
+export type ChatBackgroundBlur = typeof ChatBackgroundBlur.Type;
+const DEFAULT_CHAT_BACKGROUND_BLUR: ChatBackgroundBlur = 0;
 
 export const MIN_APPEARANCE_CONTRAST = 50;
 export const MAX_APPEARANCE_CONTRAST = 200;
@@ -385,6 +405,18 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
+  ),
+  // Image behind the conversation. The image itself lives in this client's
+  // IndexedDB (too large for the settings document); this is its key there,
+  // so a missing image simply shows no background.
+  chatBackgroundImageId: Schema.NullOr(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  chatBackgroundOpacity: ChatBackgroundOpacity.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_BACKGROUND_OPACITY)),
+  ),
+  chatBackgroundBlur: ChatBackgroundBlur.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_BACKGROUND_BLUR)),
   ),
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
@@ -1642,6 +1674,9 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   glassOpacity: Schema.optionalKey(GlassOpacity),
+  chatBackgroundImageId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  chatBackgroundOpacity: Schema.optionalKey(ChatBackgroundOpacity),
+  chatBackgroundBlur: Schema.optionalKey(ChatBackgroundBlur),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),
   fontSizePrompt: Schema.optionalKey(PromptFontSize),

@@ -227,6 +227,76 @@ describe("ClientSettings composer context window", () => {
   });
 });
 
+describe("ClientSettings chat background", () => {
+  it("defaults to no image, a faint image and no blur", () => {
+    const decoded = decodeClientSettings({});
+    expect(decoded.chatBackgroundImageId).toBeNull();
+    expect(decoded.chatBackgroundOpacity).toBe(40);
+    expect(decoded.chatBackgroundBlur).toBe(0);
+  });
+
+  it("keeps a chosen image and clears it with null", () => {
+    expect(decodeClientSettings({ chatBackgroundImageId: "bg-1" }).chatBackgroundImageId).toBe(
+      "bg-1",
+    );
+    expect(decodeClientSettingsPatch({ chatBackgroundImageId: "bg-1" })).toEqual({
+      chatBackgroundImageId: "bg-1",
+    });
+    expect(decodeClientSettingsPatch({ chatBackgroundImageId: null })).toEqual({
+      chatBackgroundImageId: null,
+    });
+  });
+
+  it("trims the image id", () => {
+    expect(decodeClientSettings({ chatBackgroundImageId: " bg-1 " }).chatBackgroundImageId).toBe(
+      "bg-1",
+    );
+  });
+
+  it.each(["", "   ", 7])("rejects an invalid image id: %s", (value) => {
+    expect(() => decodeClientSettings({ chatBackgroundImageId: value })).toThrow();
+    expect(() => decodeClientSettingsPatch({ chatBackgroundImageId: value })).toThrow();
+  });
+
+  it.each([4, 101, 50.5])("rejects an invalid image opacity: %s", (value) => {
+    expect(() => decodeClientSettings({ chatBackgroundOpacity: value })).toThrow();
+    expect(() => decodeClientSettingsPatch({ chatBackgroundOpacity: value })).toThrow();
+  });
+
+  it.each([5, 40, 100])("accepts an image opacity in range: %s", (value) => {
+    expect(decodeClientSettings({ chatBackgroundOpacity: value }).chatBackgroundOpacity).toBe(
+      value,
+    );
+    expect(decodeClientSettingsPatch({ chatBackgroundOpacity: value }).chatBackgroundOpacity).toBe(
+      value,
+    );
+  });
+
+  it.each([-1, 41, 2.5])("rejects an invalid image blur: %s", (value) => {
+    expect(() => decodeClientSettings({ chatBackgroundBlur: value })).toThrow();
+    expect(() => decodeClientSettingsPatch({ chatBackgroundBlur: value })).toThrow();
+  });
+
+  it.each([0, 12, 40])("accepts an image blur in range: %s", (value) => {
+    expect(decodeClientSettings({ chatBackgroundBlur: value }).chatBackgroundBlur).toBe(value);
+    expect(decodeClientSettingsPatch({ chatBackgroundBlur: value }).chatBackgroundBlur).toBe(value);
+  });
+
+  it("round-trips through the stored settings document", () => {
+    const stored = encodeClientSettings(
+      decodeClientSettings({
+        chatBackgroundImageId: "bg-2",
+        chatBackgroundOpacity: 65,
+        chatBackgroundBlur: 8,
+      }),
+    );
+    const decoded = decodeClientSettings(stored);
+    expect(decoded.chatBackgroundImageId).toBe("bg-2");
+    expect(decoded.chatBackgroundOpacity).toBe(65);
+    expect(decoded.chatBackgroundBlur).toBe(8);
+  });
+});
+
 describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
     const grok = ProviderDriverKind.make("grok");
