@@ -6,6 +6,7 @@ import {
   describeLiveFailure,
   LIVE_DICTATION_FLUSH_TIMEOUT_MS,
   parseDeepgramMessage,
+  planLiveSpanUpdate,
   reduceLiveTranscript,
 } from "./liveDictation.logic";
 
@@ -185,5 +186,67 @@ describe("describeLiveFailure", () => {
 describe("LIVE_DICTATION_FLUSH_TIMEOUT_MS", () => {
   it("waits a few seconds for the flushed final after CloseStream", () => {
     expect(LIVE_DICTATION_FLUSH_TIMEOUT_MS).toBe(3000);
+  });
+});
+
+describe("planLiveSpanUpdate", () => {
+  it("anchors the first interim at the end of the prompt with a word boundary", () => {
+    const plan = planLiveSpanUpdate("Fix the bug", null, "and then", "interim");
+    expect(plan).toEqual({
+      start: 11,
+      end: 11,
+      expectedText: undefined,
+      replacement: " and then",
+      span: { start: 11, end: 20, text: " and then" },
+    });
+  });
+
+  it("adds no boundary after whitespace or at the start of an empty prompt", () => {
+    expect(planLiveSpanUpdate("Fix ", null, "it", "interim")?.replacement).toBe("it");
+    expect(planLiveSpanUpdate("", null, "it", "interim")?.replacement).toBe("it");
+  });
+
+  it("replaces the current span with the refined interim", () => {
+    const span = { start: 11, end: 20, text: " and then" };
+    const plan = planLiveSpanUpdate("Fix the bug and then", span, "and then ship", "interim");
+    expect(plan).toEqual({
+      start: 11,
+      end: 20,
+      expectedText: " and then",
+      replacement: " and then ship",
+      span: { start: 11, end: 25, text: " and then ship" },
+    });
+  });
+
+  it("commits the final over the span with a trailing space and clears it", () => {
+    const span = { start: 11, end: 20, text: " and then" };
+    const plan = planLiveSpanUpdate("Fix the bug and then", span, "And then ship it.", "commit");
+    expect(plan).toEqual({
+      start: 11,
+      end: 20,
+      expectedText: " and then",
+      replacement: " And then ship it. ",
+      span: null,
+    });
+  });
+
+  it("re-anchors at the end when the prompt no longer holds the span", () => {
+    const span = { start: 11, end: 20, text: " and then" };
+    const plan = planLiveSpanUpdate("Fix the bug, and then", span, "and then", "interim");
+    expect(plan?.start).toBe(21);
+    expect(plan?.expectedText).toBeUndefined();
+    expect(plan?.span).toEqual({ start: 21, end: 30, text: " and then" });
+  });
+
+  it("deletes the span for an empty interim and does nothing without one", () => {
+    const span = { start: 11, end: 20, text: " and then" };
+    expect(planLiveSpanUpdate("Fix the bug and then", span, "", "interim")).toEqual({
+      start: 11,
+      end: 20,
+      expectedText: " and then",
+      replacement: "",
+      span: null,
+    });
+    expect(planLiveSpanUpdate("Fix the bug", null, "", "interim")).toBeNull();
   });
 });

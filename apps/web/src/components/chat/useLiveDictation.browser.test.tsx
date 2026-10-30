@@ -116,6 +116,7 @@ function fakeAudioBrowser() {
 function Host(props: {
   config: LiveDictationConfig;
   onTranscript: (text: string) => void;
+  onInterim: (text: string) => void;
   onError: (failure: DictationFailure) => void;
   onResult: (dictation: LiveDictation) => void;
 }) {
@@ -125,12 +126,14 @@ function Host(props: {
 
 async function mountDictation(config: LiveDictationConfig = configuredLive) {
   const onTranscript = vi.fn<(text: string) => void>();
+  const onInterim = vi.fn<(text: string) => void>();
   const onError = vi.fn<(failure: DictationFailure) => void>();
   let latest: LiveDictation | undefined;
   const screen = await render(
     <Host
       config={config}
       onTranscript={onTranscript}
+      onInterim={onInterim}
       onError={onError}
       onResult={(next) => (latest = next)}
     />,
@@ -139,6 +142,7 @@ async function mountDictation(config: LiveDictationConfig = configuredLive) {
   return {
     ...screen,
     onTranscript,
+    onInterim,
     onError,
     get latest() {
       return latest!;
@@ -179,17 +183,39 @@ describe("useLiveDictation", () => {
     expect(socket.sent).toEqual([chunk]);
   });
 
-  it("shows interim words and commits only the final version of a segment", async () => {
+  it("reports interim words, then commits the final before clearing the interim", async () => {
     using _browser = fakeAudioBrowser();
     await using screen = await mountDictation();
     const { socket } = await startAndOpen(screen);
     await act(() => socket.message(results("hel", false)));
-    expect(screen.latest.interimText).toBe("hel");
+    expect(screen.onInterim).toHaveBeenCalledWith("hel");
     expect(screen.onTranscript).not.toHaveBeenCalled();
     await act(() => socket.message(results("Hello world.", true)));
     expect(screen.onTranscript).toHaveBeenCalledWith("Hello world.");
-    expect(screen.latest.interimText).toBe("");
+    expect(screen.onInterim).toHaveBeenLastCalledWith("");
+    expect(screen.onTranscript.mock.invocationCallOrder[0]).toBeLessThan(
+      screen.onInterim.mock.invocationCallOrder.at(-1)!,
+    );
     expect(screen.latest.status).toBe("recording");
+  });
+
+  it("reports an interim only when it changes", async () => {
+    using _browser = fakeAudioBrowser();
+    await using screen = await mountDictation();
+    const { socket } = await startAndOpen(screen);
+    await act(() => socket.message(results("hel", false)));
+    await act(() => socket.message(results("hel", false)));
+    await act(() => socket.message(results("hello", false)));
+    expect(screen.onInterim.mock.calls).toEqual([["hel"], ["hello"]]);
+  });
+
+  it("reports an interim only when it changes", async () => {
+    await mount();
+    const { socket } = await startAndOpen();
+    await act(() => socket.message(results("hel", false)));
+    await act(() => socket.message(results("hel", false)));
+    await act(() => socket.message(results("hello", false)));
+    expect(onInterim.mock.calls).toEqual([["hel"], ["hello"]]);
   });
 
   it("stop sends CloseStream, frees the mic, accepts the flushed final, then goes idle", async () => {
@@ -217,9 +243,9 @@ describe("useLiveDictation", () => {
     await act(() => screen.latest.stop());
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect(screen.onTranscript).toHaveBeenCalledWith("almost done");
+    expect(screen.onInterim).toHaveBeenLastCalledWith("");
     expect(socket.closeCalls).toHaveLength(1);
     expect(screen.latest.status).toBe("idle");
-    expect(screen.latest.interimText).toBe("");
   });
 
   it("reports a refused connection and releases the microphone", async () => {
@@ -260,9 +286,9 @@ describe("useLiveDictation", () => {
     expect(recorder.state).toBe("inactive");
     expect(socket.closeCalls).toHaveLength(1);
     expect(screen.onTranscript).not.toHaveBeenCalled();
+    expect(screen.onInterim).toHaveBeenLastCalledWith("");
     await act(async () => {});
     expect(screen.latest.status).toBe("idle");
-    expect(screen.latest.interimText).toBe("");
   });
 
   it("asks for a Deepgram key before touching the microphone", async () => {

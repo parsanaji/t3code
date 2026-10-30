@@ -30,6 +30,11 @@ interface UseLiveDictationInput {
   config: LiveDictationConfig;
   /** Called with each final segment, ready to insert into the composer. */
   onTranscript: (text: string) => void;
+  /**
+   * Called whenever the segment still being recognized changes, with "" once
+   * it was committed or dropped. The composer shows it in place of the words to come.
+   */
+  onInterim: (text: string) => void;
   onError: (failure: DictationFailure) => void;
 }
 
@@ -37,8 +42,6 @@ export interface LiveDictation {
   status: VoiceDictationStatus;
   /** Milliseconds recorded so far; 0 outside a recording. */
   elapsedMs: number;
-  /** The segment still being recognized; shown next to the mic, never inserted. */
-  interimText: string;
   /** Idle starts a session; a recording stops it; the flush after stop is left alone. */
   toggle: () => void;
   start: () => void;
@@ -75,17 +78,17 @@ interface LiveSession {
 /**
  * Live dictation: the microphone streams to Deepgram over a WebSocket while the
  * user talks. Finals come back through `onTranscript`; the words still being
- * recognized are `interimText`. Stop sends CloseStream and waits briefly for the
- * last final. Failures go through `onError` and return to idle; nothing throws.
+ * recognized go through `onInterim`. Stop sends CloseStream and waits briefly
+ * for the last final. Failures go through `onError` and return to idle.
  */
 export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
   const [status, setStatus] = useState<VoiceDictationStatus>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [interimText, setInterimText] = useState("");
 
   // Handlers and socket listeners read the latest props without restarting a session.
   const readConfig = useStableCallback(() => input.config);
   const onTranscript = useStableCallback(input.onTranscript);
+  const onInterim = useStableCallback(input.onInterim);
   const onError = useStableCallback(input.onError);
 
   const statusRef = useRef<VoiceDictationStatus>("idle");
@@ -98,8 +101,9 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
   };
 
   const setInterim = (session: LiveSession, interim: string) => {
+    if (session.interim === interim) return;
     session.interim = interim;
-    if (!unmountedRef.current) setInterimText(interim);
+    if (!unmountedRef.current) onInterim(interim);
   };
 
   const releaseMicrophone = (session: LiveSession) => {
@@ -125,9 +129,7 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
     releaseMicrophone(session);
     if (!session.discard && session.interim.length > 0) {
       // Deepgram never flushed the last segment; the interim words beat losing them.
-      const leftover = session.interim;
-      session.interim = "";
-      if (!unmountedRef.current) onTranscript(leftover);
+      if (!unmountedRef.current) onTranscript(session.interim);
     }
     setInterim(session, "");
     if (
@@ -227,8 +229,9 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
       return;
     }
     const step = reduceLiveTranscript(session.interim, message);
-    setInterim(session, step.interim);
+    // The final replaces the interim words in the composer, so it goes first.
     if (step.commit !== null && !unmountedRef.current) onTranscript(step.commit);
+    setInterim(session, step.interim);
   };
 
   const handleSocketClose = (session: LiveSession, code: number, reason: string) => {
@@ -363,5 +366,5 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
     return disposeDictation;
   }, [disposeDictation]);
 
-  return { status, elapsedMs, interimText, toggle, start, stop, cancel };
+  return { status, elapsedMs, toggle, start, stop, cancel };
 }

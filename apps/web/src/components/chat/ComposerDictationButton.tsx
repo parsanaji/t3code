@@ -1,10 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
 import { MicIcon } from "lucide-react";
-import { type PointerEventHandler, type ReactNode, type RefObject, useRef } from "react";
+import type { PointerEventHandler } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import { Popover, PopoverPopup } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -18,76 +17,28 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 };
 
 /**
- * The words Deepgram is still recognizing, floated above the mic while a live
- * session runs. The editor only ever receives finals, so nothing in it has to
- * be replaced; the popover never takes focus away from the caret.
- */
-function InterimCaption(props: { anchor: RefObject<HTMLButtonElement | null>; text: string }) {
-  return (
-    <Popover open={props.text.length > 0}>
-      <PopoverPopup
-        anchor={props.anchor}
-        side="top"
-        align="end"
-        sideOffset={8}
-        width="md"
-        padding="compact"
-        tooltipStyle
-        initialFocus={false}
-        finalFocus={false}
-        aria-live="polite"
-        data-composer-dictation-interim=""
-      >
-        <p className="max-h-24 overflow-hidden text-muted-foreground text-xs leading-snug">
-          {props.text}
-        </p>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-/**
  * The composer's microphone. Idle shows a mic; a recording shows a pulsing dot
  * and the elapsed time (click to stop and transcribe); transcribing spins.
- * Live sessions float the words still being recognized above the control.
  * Without an API key the click opens Settings instead of the microphone.
  */
 export function ComposerDictationButton(props: {
   status: VoiceDictationStatus;
   elapsedMs: number;
-  /** Words still being recognized in a live session; empty outside one. */
-  interimText?: string;
   configured: boolean;
   shortcutLabel: string | null;
   disabled?: boolean;
   onToggle: () => void;
 }) {
-  const {
-    status,
-    elapsedMs,
-    interimText = "",
-    configured,
-    shortcutLabel,
-    disabled = false,
-    onToggle,
-  } = props;
+  const { status, elapsedMs, configured, shortcutLabel, disabled = false, onToggle } = props;
   const navigate = useNavigate();
-  const anchorRef = useRef<HTMLButtonElement | null>(null);
   const shortcutSuffix = shortcutLabel ? ` (${shortcutLabel})` : "";
-  const withCaption = (control: ReactNode) => (
-    <>
-      {control}
-      <InterimCaption anchor={anchorRef} text={status === "idle" ? "" : interimText} />
-    </>
-  );
 
   if (status === "transcribing") {
-    return withCaption(
+    return (
       <Tooltip>
         <TooltipTrigger
           render={
             <Button
-              ref={anchorRef}
               type="button"
               variant="ghost-muted"
               size="icon-sm"
@@ -101,18 +52,17 @@ export function ComposerDictationButton(props: {
           <Spinner size="sm" />
         </TooltipTrigger>
         <TooltipPopup>Transcribing…</TooltipPopup>
-      </Tooltip>,
+      </Tooltip>
     );
   }
 
   if (status === "recording" || status === "starting") {
     const label = status === "starting" ? "Starting microphone" : "Stop dictation";
-    return withCaption(
+    return (
       <Tooltip>
         <TooltipTrigger
           render={
             <ComposerControl
-              ref={anchorRef}
               size="sm"
               className="h-8 px-2 text-destructive hover:text-destructive sm:h-7"
               onPointerDown={preventPointerFocus}
@@ -138,7 +88,7 @@ export function ComposerDictationButton(props: {
             ? "Opening the microphone…"
             : `Stop and transcribe${shortcutSuffix}`}
         </TooltipPopup>
-      </Tooltip>,
+      </Tooltip>
     );
   }
 

@@ -201,6 +201,7 @@ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDeta
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
 import { ComposerDictationButton } from "./ComposerDictationButton";
+import { type LiveSpan, planLiveSpanUpdate } from "./liveDictation.logic";
 import { useLiveDictation } from "./useLiveDictation";
 import { useVoiceDictation } from "./useVoiceDictation";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -2707,8 +2708,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
 
   // Voice dictation: the mic records (or streams) and the text lands at the end of the prompt.
+  // Live mode types the words still being recognized into the prompt and replaces them as
+  // Deepgram refines them; the span remembers where they are.
+  const liveSpanRef = useRef<LiveSpan | null>(null);
+  const applyLiveSpan = (text: string, kind: "interim" | "commit"): boolean => {
+    if (
+      isConnecting ||
+      isComposerApprovalState ||
+      pendingUserInputs.length > 0 ||
+      projectSelectionRequired
+    ) {
+      return false;
+    }
+    const plan = planLiveSpanUpdate(promptRef.current, liveSpanRef.current, text, kind);
+    if (plan === null) return true;
+    const applied = applyPromptReplacementStable(plan.start, plan.end, plan.replacement, {
+      ...(plan.expectedText === undefined ? {} : { expectedText: plan.expectedText }),
+      focusEditorAfterReplace: false,
+    });
+    liveSpanRef.current = applied ? plan.span : null;
+    if (applied && isComposerCollapsedMobile) expandMobileComposer();
+    return applied;
+  };
+  const onDictationInterim = useStableCallback((text: string) => {
+    void applyLiveSpan(text, "interim");
+  });
   const onDictationTranscript = useStableCallback((text: string) => {
-    if (insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true })) return;
+    const inserted =
+      liveSpanRef.current !== null
+        ? applyLiveSpan(text, "commit")
+        : insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true });
+    if (inserted) return;
     // The composer refused the insert (approval pending, disconnected): keep the words.
     void navigator.clipboard?.writeText(text).catch(() => undefined);
     toastManager.add({
@@ -2740,6 +2770,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       language: settings.voiceInputLanguage,
     },
     onTranscript: onDictationTranscript,
+    onInterim: onDictationInterim,
     onError: onDictationError,
   });
   const liveDictationMode = settings.voiceInputMode === "live";
@@ -2769,7 +2800,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <ComposerDictationButton
       status={dictation.status}
       elapsedMs={dictation.elapsedMs}
-      interimText={liveDictationMode ? liveDictation.interimText : ""}
       configured={dictationConfigured}
       shortcutLabel={shortcutLabelForCommand(keybindings, "composer.dictate")}
       disabled={isComposerApprovalState}

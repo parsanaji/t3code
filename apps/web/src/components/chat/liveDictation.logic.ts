@@ -108,6 +108,60 @@ export function reduceLiveTranscript(
   return { interim: text ?? interim, commit: null };
 }
 
+/** The text a live session currently holds in the prompt: its position and exact content. */
+export interface LiveSpan {
+  start: number;
+  end: number;
+  /** What was inserted, leading boundary space included; checked before every replace. */
+  text: string;
+}
+
+export interface LiveSpanUpdate {
+  start: number;
+  end: number;
+  /** The prompt must still hold this at the range, or the replace is refused. */
+  expectedText: string | undefined;
+  replacement: string;
+  /** The span after the replace; null once nothing live remains in the prompt. */
+  span: LiveSpan | null;
+}
+
+/**
+ * Where the next interim or final lands in the prompt. The span is replaced in
+ * place while the prompt still holds it; after the user edited around it, the
+ * words re-anchor at the end. A commit appends a trailing space and clears the
+ * span. Null means nothing to do.
+ */
+export function planLiveSpanUpdate(
+  prompt: string,
+  span: LiveSpan | null,
+  next: string,
+  kind: "interim" | "commit",
+): LiveSpanUpdate | null {
+  const anchored = span !== null && prompt.slice(span.start, span.end) === span.text;
+  if (!anchored && next.length === 0) return null;
+  const start = anchored ? span.start : prompt.length;
+  const end = anchored ? span.end : prompt.length;
+  const leading = start > 0 && !/\s/.test(prompt[start - 1] ?? "") ? " " : "";
+  if (next.length === 0) {
+    return {
+      start,
+      end,
+      expectedText: anchored ? span.text : undefined,
+      replacement: "",
+      span: null,
+    };
+  }
+  const replacement = kind === "commit" ? `${leading}${next} ` : `${leading}${next}`;
+  return {
+    start,
+    end,
+    expectedText: anchored ? span.text : undefined,
+    replacement,
+    span: kind === "commit" ? null : { start, end: start + replacement.length, text: replacement },
+  };
+}
+
 const SETTINGS_HINT = "Check Settings → Chat → Voice input.";
 
 function hostOf(url: string): string {
