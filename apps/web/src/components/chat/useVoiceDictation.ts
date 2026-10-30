@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   buildTranscriptionRequest,
   describeMicrophoneFailure,
@@ -55,16 +57,10 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
   const [status, setStatus] = useState<VoiceDictationStatus>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
 
-  // Handlers read the latest props without re-subscribing the shortcut or
-  // restarting a recording when settings re-render the composer.
-  const configRef = useRef(input.config);
-  const onTranscriptRef = useRef(input.onTranscript);
-  const onErrorRef = useRef(input.onError);
-  useEffect(() => {
-    configRef.current = input.config;
-    onTranscriptRef.current = input.onTranscript;
-    onErrorRef.current = input.onError;
-  });
+  // Handlers and timers read the latest props without restarting a recording.
+  const readConfig = useStableCallback(() => input.config);
+  const onTranscript = useStableCallback(input.onTranscript);
+  const onError = useStableCallback(input.onError);
 
   const statusRef = useRef<VoiceDictationStatus>("idle");
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -78,28 +74,28 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
   const discardRef = useRef(false);
   const unmountedRef = useRef(false);
 
-  const transition = useCallback((next: VoiceDictationStatus) => {
+  const transition = (next: VoiceDictationStatus) => {
     statusRef.current = next;
     if (!unmountedRef.current) setStatus(next);
-  }, []);
+  };
 
-  const clearTimer = useCallback(() => {
+  const clearTimer = () => {
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
-  }, []);
+  };
 
-  const releaseStream = useCallback(() => {
+  const releaseStream = () => {
     for (const track of streamRef.current?.getTracks() ?? []) track.stop();
     streamRef.current = null;
     recorderRef.current = null;
-  }, []);
+  };
 
-  const transcribe = useCallback(async (audio: Blob) => {
-    const config = configRef.current;
+  const transcribe = async (audio: Blob) => {
+    const config = readConfig();
     if (config.apiKey === null) {
-      onErrorRef.current(MISSING_KEY_FAILURE);
+      onError(MISSING_KEY_FAILURE);
       return;
     }
     const controller = new AbortController();
@@ -118,7 +114,7 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
       });
       if (!response.ok) {
         const body = await response.text().catch(() => "");
-        onErrorRef.current(
+        onError(
           describeTranscriptionFailure({
             status: response.status,
             body,
@@ -131,54 +127,51 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
       const payload: unknown = await response.json().catch(() => null);
       const text = parseTranscriptionResponse(payload);
       if (text === null) {
-        onErrorRef.current({
+        onError({
           title: "No speech detected",
           description: "The recording came back empty. Try again a little closer to the mic.",
         });
         return;
       }
-      if (!unmountedRef.current) onTranscriptRef.current(text);
+      if (!unmountedRef.current) onTranscript(text);
     } catch (error) {
       if (controller.signal.aborted) return;
-      onErrorRef.current({
+      onError({
         title: "Couldn't reach the transcription endpoint",
         description: `${error instanceof Error ? error.message : "Network error"}. Check the endpoint under Settings → Chat → Voice input and your connection.`,
       });
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, []);
+  };
 
-  const finishRecording = useCallback(
-    (reason: "stop" | "cancel") => {
-      clearTimer();
-      releaseStream();
-      setElapsedMs(0);
-      const chunks = chunksRef.current;
-      chunksRef.current = [];
-      if (reason === "cancel" || discardRef.current || unmountedRef.current) {
-        discardRef.current = false;
-        transition("idle");
-        return;
-      }
-      const audio = new Blob(chunks, { type: mimeTypeRef.current ?? chunks[0]?.type ?? "" });
-      if (audio.size < DICTATION_MIN_RECORDING_BYTES) {
-        transition("idle");
-        onErrorRef.current({
-          title: "Nothing recorded",
-          description: "The recording was too short. Keep recording for at least a second.",
-        });
-        return;
-      }
-      transition("transcribing");
-      void transcribe(audio).finally(() => {
-        if (statusRef.current === "transcribing") transition("idle");
+  const finishRecording = (reason: "stop" | "cancel") => {
+    clearTimer();
+    releaseStream();
+    setElapsedMs(0);
+    const chunks = chunksRef.current;
+    chunksRef.current = [];
+    if (reason === "cancel" || discardRef.current || unmountedRef.current) {
+      discardRef.current = false;
+      transition("idle");
+      return;
+    }
+    const audio = new Blob(chunks, { type: mimeTypeRef.current ?? chunks[0]?.type ?? "" });
+    if (audio.size < DICTATION_MIN_RECORDING_BYTES) {
+      transition("idle");
+      onError({
+        title: "Nothing recorded",
+        description: "The recording was too short. Keep recording for at least a second.",
       });
-    },
-    [clearTimer, releaseStream, transcribe, transition],
-  );
+      return;
+    }
+    transition("transcribing");
+    void transcribe(audio).finally(() => {
+      if (statusRef.current === "transcribing") transition("idle");
+    });
+  };
 
-  const stop = useCallback(() => {
+  const stop = () => {
     const current = statusRef.current;
     if (current === "starting") {
       pendingStopRef.current = "stop";
@@ -192,9 +185,9 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
     }
     // `onstop` collects the final chunk, then finishes.
     recorder.stop();
-  }, [finishRecording]);
+  };
 
-  const cancel = useCallback(() => {
+  const cancel = () => {
     const current = statusRef.current;
     if (current === "starting") {
       pendingStopRef.current = "cancel";
@@ -213,12 +206,12 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
       return;
     }
     recorder.stop();
-  }, [finishRecording, transition]);
+  };
 
-  const start = useCallback(() => {
+  const start = () => {
     if (statusRef.current !== "idle") return;
-    if (configRef.current.apiKey === null) {
-      onErrorRef.current(MISSING_KEY_FAILURE);
+    if (readConfig().apiKey === null) {
+      onError(MISSING_KEY_FAILURE);
       return;
     }
     if (
@@ -226,7 +219,7 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined"
     ) {
-      onErrorRef.current({
+      onError({
         title: "Recording isn't available here",
         description: "This window has no microphone access. Use the desktop app.",
       });
@@ -245,7 +238,7 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
         transition("idle");
         const pending = pendingStopRef.current;
         pendingStopRef.current = null;
-        if (pending !== "cancel") onErrorRef.current(describeMicrophoneFailure(error));
+        if (pending !== "cancel") onError(describeMicrophoneFailure(error));
         return;
       }
       if (unmountedRef.current || pendingStopRef.current !== null) {
@@ -262,7 +255,7 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
       } catch (error) {
         for (const track of stream.getTracks()) track.stop();
         transition("idle");
-        onErrorRef.current(describeMicrophoneFailure(error));
+        onError(describeMicrophoneFailure(error));
         return;
       }
       streamRef.current = stream;
@@ -274,7 +267,7 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
       });
       recorder.addEventListener("error", () => {
         discardRef.current = true;
-        onErrorRef.current({
+        onError({
           title: "Recording failed",
           description: "The microphone stream stopped unexpectedly.",
         });
@@ -295,27 +288,29 @@ export function useVoiceDictation(input: UseVoiceDictationInput): VoiceDictation
       recorder.start(ELAPSED_TICK_MS);
       transition("recording");
     })();
-  }, [clearTimer, finishRecording, stop, transition]);
+  };
 
-  const toggle = useCallback(() => {
+  const toggle = () => {
     const current = statusRef.current;
     if (current === "idle") start();
     else if (current === "recording" || current === "starting") stop();
-  }, [start, stop]);
+  };
 
+  const disposeDictation = useStableCallback(() => {
+    unmountedRef.current = true;
+    abortRef.current?.abort();
+    clearTimer();
+    // The stop listener sees the discard flag and finishes without transcribing.
+    discardRef.current = true;
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    releaseStream();
+  });
+  // oxlint-disable-next-line t3code/react-effect-budget -- the open microphone and the in-flight upload belong to this hook and must be released exactly when it unmounts
   useEffect(() => {
     unmountedRef.current = false;
-    return () => {
-      unmountedRef.current = true;
-      abortRef.current?.abort();
-      clearTimer();
-      // The stop listener sees the discard flag and finishes without transcribing.
-      discardRef.current = true;
-      const recorder = recorderRef.current;
-      if (recorder && recorder.state !== "inactive") recorder.stop();
-      releaseStream();
-    };
-  }, [clearTimer, releaseStream]);
+    return disposeDictation;
+  }, [disposeDictation]);
 
   return { status, elapsedMs, toggle, start, stop, cancel };
 }

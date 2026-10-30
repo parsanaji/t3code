@@ -2510,78 +2510,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const iconOnlyBlockCount = composerControlsCollapsed
     ? restingControlsIconOnlyBlockCount
     : expandedControlsIconOnlyBlockCount;
-  // ------------------------------------------------------------------
-  // Voice dictation: record, transcribe, append to the prompt
-  // ------------------------------------------------------------------
-  const onDictationTranscript = useStableCallback((text: string) => {
-    if (insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true })) return;
-    // The composer refused the insert (approval pending, disconnected): keep the words.
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
-    toastManager.add({
-      type: "error",
-      title: "Couldn't add the transcript to the composer",
-      description:
-        "The composer is busy. The text is on your clipboard; paste it when it is ready.",
-    });
-  });
-  const onDictationError = useStableCallback((failure: { title: string; description: string }) => {
-    toastManager.add({ type: "error", title: failure.title, description: failure.description });
-  });
-  // Both engines are hooks, so both are called; the setting picks which one the mic drives.
-  const batchDictation = useVoiceDictation({
-    config: {
-      apiKey: settings.voiceInputApiKey,
-      baseUrl: settings.voiceInputBaseUrl,
-      model: settings.voiceInputModel,
-      language: settings.voiceInputLanguage,
-    },
-    onTranscript: onDictationTranscript,
-    onError: onDictationError,
-  });
-  const liveDictation = useLiveDictation({
-    config: {
-      apiKey: settings.voiceInputDeepgramApiKey,
-      url: settings.voiceInputDeepgramUrl,
-      model: settings.voiceInputDeepgramModel,
-      language: settings.voiceInputLanguage,
-    },
-    onTranscript: onDictationTranscript,
-    onError: onDictationError,
-  });
-  const liveDictationMode = settings.voiceInputMode === "live";
-  const dictation = liveDictationMode ? liveDictation : batchDictation;
-  const dictationConfigured = liveDictationMode
-    ? settings.voiceInputDeepgramApiKey !== null
-    : settings.voiceInputApiKey !== null;
-  const toggleDictation = dictation.toggle;
-  // Guards are read at event time, so the scope registers once per mounted composer.
-  const handleDictateShortcut = useStableCallback((event: KeyboardEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (isCommandPaletteOpen() || isComposerApprovalState) return;
-    toggleDictation();
-  });
-  const readDictationShortcutContext = useStableCallback(() => ({ terminalOpen }));
-  const backgroundThread = use(BackgroundThreadContext);
-  // oxlint-disable-next-line t3code/react-effect-budget -- the shortcut scope is a window-level subscription that lives exactly as long as a foreground composer is mounted
-  useEffect(() => {
-    if (backgroundThread) return;
-    return registerCommands(
-      { "composer.dictate": handleDictateShortcut },
-      { capture: true, context: readDictationShortcutContext },
-    );
-  }, [backgroundThread, handleDictateShortcut, readDictationShortcutContext]);
-  const dictationControl = (
-    <ComposerDictationButton
-      status={dictation.status}
-      elapsedMs={dictation.elapsedMs}
-      interimText={liveDictationMode ? liveDictation.interimText : ""}
-      configured={dictationConfigured}
-      shortcutLabel={shortcutLabelForCommand(keybindings, "composer.dictate")}
-      disabled={isComposerApprovalState}
-      onToggle={toggleDictation}
-    />
-  );
   const composerControls = (
     <ComposerControlsBar
       environmentId={environmentId}
@@ -2777,6 +2705,77 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return inserted;
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
+
+  // Voice dictation: the mic records (or streams) and the text lands at the end of the prompt.
+  const onDictationTranscript = useStableCallback((text: string) => {
+    if (insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true })) return;
+    // The composer refused the insert (approval pending, disconnected): keep the words.
+    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    toastManager.add({
+      type: "error",
+      title: "Couldn't add the transcript to the composer",
+      description:
+        "The composer is busy. The text is on your clipboard; paste it when it is ready.",
+    });
+  });
+  const onDictationError = useStableCallback((failure: { title: string; description: string }) => {
+    toastManager.add({ type: "error", title: failure.title, description: failure.description });
+  });
+  // Both engines are hooks, so both are called; the setting picks which one the mic drives.
+  const batchDictation = useVoiceDictation({
+    config: {
+      apiKey: settings.voiceInputApiKey,
+      baseUrl: settings.voiceInputBaseUrl,
+      model: settings.voiceInputModel,
+      language: settings.voiceInputLanguage,
+    },
+    onTranscript: onDictationTranscript,
+    onError: onDictationError,
+  });
+  const liveDictation = useLiveDictation({
+    config: {
+      apiKey: settings.voiceInputDeepgramApiKey,
+      url: settings.voiceInputDeepgramUrl,
+      model: settings.voiceInputDeepgramModel,
+      language: settings.voiceInputLanguage,
+    },
+    onTranscript: onDictationTranscript,
+    onError: onDictationError,
+  });
+  const liveDictationMode = settings.voiceInputMode === "live";
+  const dictation = liveDictationMode ? liveDictation : batchDictation;
+  const dictationConfigured = liveDictationMode
+    ? settings.voiceInputDeepgramApiKey !== null
+    : settings.voiceInputApiKey !== null;
+  const toggleDictation = dictation.toggle;
+  // Guards are read at event time, so the scope registers once per mounted composer.
+  const handleDictateShortcut = useStableCallback((event: KeyboardEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (isCommandPaletteOpen() || isComposerApprovalState) return;
+    toggleDictation();
+  });
+  const readDictationShortcutContext = useStableCallback(() => ({ terminalOpen }));
+  const backgroundThread = use(BackgroundThreadContext);
+  // oxlint-disable-next-line t3code/react-effect-budget -- the shortcut scope is a window-level subscription that lives exactly as long as a foreground composer is mounted
+  useEffect(() => {
+    if (backgroundThread) return;
+    return registerCommands(
+      { "composer.dictate": handleDictateShortcut },
+      { capture: true, context: readDictationShortcutContext },
+    );
+  }, [backgroundThread, handleDictateShortcut, readDictationShortcutContext]);
+  const dictationControl = (
+    <ComposerDictationButton
+      status={dictation.status}
+      elapsedMs={dictation.elapsedMs}
+      interimText={liveDictationMode ? liveDictation.interimText : ""}
+      configured={dictationConfigured}
+      shortcutLabel={shortcutLabelForCommand(keybindings, "composer.dictate")}
+      disabled={isComposerApprovalState}
+      onToggle={toggleDictation}
+    />
+  );
 
   const addComposerFolders = (folders: File[]) => {
     const target = folderDropTarget({

@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   buildDeepgramUrl,
   DEEPGRAM_CLOSE_STREAM_MESSAGE,
@@ -71,43 +73,36 @@ interface LiveSession {
 }
 
 /**
- * Live dictation: the microphone streams to Deepgram over a WebSocket while
- * the user talks. Final segments come back through `onTranscript` every few
- * seconds; the words still being recognized are exposed as `interimText`.
- * Stop sends CloseStream and waits briefly for the last final. Every failure
- * is reported through `onError` and returns the hook to idle; nothing throws.
+ * Live dictation: the microphone streams to Deepgram over a WebSocket while the
+ * user talks. Finals come back through `onTranscript`; the words still being
+ * recognized are `interimText`. Stop sends CloseStream and waits briefly for the
+ * last final. Failures go through `onError` and return to idle; nothing throws.
  */
 export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
   const [status, setStatus] = useState<VoiceDictationStatus>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
   const [interimText, setInterimText] = useState("");
 
-  // Handlers read the latest props without re-subscribing the shortcut or
-  // restarting a session when settings re-render the composer.
-  const configRef = useRef(input.config);
-  const onTranscriptRef = useRef(input.onTranscript);
-  const onErrorRef = useRef(input.onError);
-  useEffect(() => {
-    configRef.current = input.config;
-    onTranscriptRef.current = input.onTranscript;
-    onErrorRef.current = input.onError;
-  });
+  // Handlers and socket listeners read the latest props without restarting a session.
+  const readConfig = useStableCallback(() => input.config);
+  const onTranscript = useStableCallback(input.onTranscript);
+  const onError = useStableCallback(input.onError);
 
   const statusRef = useRef<VoiceDictationStatus>("idle");
   const sessionRef = useRef<LiveSession | null>(null);
   const unmountedRef = useRef(false);
 
-  const transition = useCallback((next: VoiceDictationStatus) => {
+  const transition = (next: VoiceDictationStatus) => {
     statusRef.current = next;
     if (!unmountedRef.current) setStatus(next);
-  }, []);
+  };
 
-  const setInterim = useCallback((session: LiveSession, interim: string) => {
+  const setInterim = (session: LiveSession, interim: string) => {
     session.interim = interim;
     if (!unmountedRef.current) setInterimText(interim);
-  }, []);
+  };
 
-  const releaseMicrophone = useCallback((session: LiveSession) => {
+  const releaseMicrophone = (session: LiveSession) => {
     if (session.elapsedTimer !== null) {
       clearInterval(session.elapsedTimer);
       session.elapsedTimer = null;
@@ -117,65 +112,56 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
     if (recorder && recorder.state !== "inactive") recorder.stop();
     for (const track of session.stream.getTracks()) track.stop();
     if (!unmountedRef.current) setElapsedMs(0);
-  }, []);
+  };
 
   /** The session is over: nothing more is sent, received, or shown. */
-  const finishSession = useCallback(
-    (session: LiveSession) => {
-      if (sessionRef.current !== session) return;
-      sessionRef.current = null;
-      if (session.flushTimer !== null) {
-        clearTimeout(session.flushTimer);
-        session.flushTimer = null;
-      }
-      releaseMicrophone(session);
-      if (!session.discard && session.interim.length > 0) {
-        // Deepgram never flushed the last segment; the interim words beat losing them.
-        const leftover = session.interim;
-        session.interim = "";
-        if (!unmountedRef.current) onTranscriptRef.current(leftover);
-      }
-      setInterim(session, "");
-      if (
-        session.socket.readyState === WebSocket.CONNECTING ||
-        session.socket.readyState === WebSocket.OPEN
-      ) {
-        session.closing = true;
-        session.socket.close();
-      }
-      transition("idle");
-    },
-    [releaseMicrophone, setInterim, transition],
-  );
+  const finishSession = (session: LiveSession) => {
+    if (sessionRef.current !== session) return;
+    sessionRef.current = null;
+    if (session.flushTimer !== null) {
+      clearTimeout(session.flushTimer);
+      session.flushTimer = null;
+    }
+    releaseMicrophone(session);
+    if (!session.discard && session.interim.length > 0) {
+      // Deepgram never flushed the last segment; the interim words beat losing them.
+      const leftover = session.interim;
+      session.interim = "";
+      if (!unmountedRef.current) onTranscript(leftover);
+    }
+    setInterim(session, "");
+    if (
+      session.socket.readyState === WebSocket.CONNECTING ||
+      session.socket.readyState === WebSocket.OPEN
+    ) {
+      session.closing = true;
+      session.socket.close();
+    }
+    transition("idle");
+  };
 
-  const abortSession = useCallback(
-    (session: LiveSession, failure: DictationFailure | null) => {
-      session.discard = true;
-      finishSession(session);
-      if (failure && !unmountedRef.current) onErrorRef.current(failure);
-    },
-    [finishSession],
-  );
+  const abortSession = (session: LiveSession, failure: DictationFailure | null) => {
+    session.discard = true;
+    finishSession(session);
+    if (failure && !unmountedRef.current) onError(failure);
+  };
 
   /** Stop recording and ask Deepgram for the last final; the close event ends the session. */
-  const flushSession = useCallback(
-    (session: LiveSession) => {
-      releaseMicrophone(session);
-      if (session.socket.readyState !== WebSocket.OPEN) {
-        finishSession(session);
-        return;
-      }
-      transition("transcribing");
-      session.socket.send(DEEPGRAM_CLOSE_STREAM_MESSAGE);
-      session.flushTimer = setTimeout(() => {
-        session.flushTimer = null;
-        finishSession(session);
-      }, LIVE_DICTATION_FLUSH_TIMEOUT_MS);
-    },
-    [finishSession, releaseMicrophone, transition],
-  );
+  const flushSession = (session: LiveSession) => {
+    releaseMicrophone(session);
+    if (session.socket.readyState !== WebSocket.OPEN) {
+      finishSession(session);
+      return;
+    }
+    transition("transcribing");
+    session.socket.send(DEEPGRAM_CLOSE_STREAM_MESSAGE);
+    session.flushTimer = setTimeout(() => {
+      session.flushTimer = null;
+      finishSession(session);
+    }, LIVE_DICTATION_FLUSH_TIMEOUT_MS);
+  };
 
-  const stop = useCallback(() => {
+  const stop = () => {
     const session = sessionRef.current;
     if (!session) return;
     if (statusRef.current === "starting") {
@@ -184,9 +170,9 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
     }
     if (statusRef.current !== "recording") return;
     flushSession(session);
-  }, [flushSession]);
+  };
 
-  const cancel = useCallback(() => {
+  const cancel = () => {
     const session = sessionRef.current;
     if (!session) return;
     if (statusRef.current === "starting") {
@@ -194,83 +180,74 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
       return;
     }
     abortSession(session, null);
-  }, [abortSession]);
+  };
 
-  const beginRecording = useCallback(
-    (session: LiveSession) => {
-      const mimeType = pickRecordingMimeType((type) => MediaRecorder.isTypeSupported(type));
-      let recorder: MediaRecorder;
-      try {
-        recorder =
-          mimeType === null
-            ? new MediaRecorder(session.stream)
-            : new MediaRecorder(session.stream, { mimeType });
-      } catch (error) {
-        abortSession(session, describeMicrophoneFailure(error));
-        return;
+  const beginRecording = (session: LiveSession) => {
+    const mimeType = pickRecordingMimeType((type) => MediaRecorder.isTypeSupported(type));
+    let recorder: MediaRecorder;
+    try {
+      recorder =
+        mimeType === null
+          ? new MediaRecorder(session.stream)
+          : new MediaRecorder(session.stream, { mimeType });
+    } catch (error) {
+      abortSession(session, describeMicrophoneFailure(error));
+      return;
+    }
+    session.recorder = recorder;
+    recorder.addEventListener("dataavailable", (event) => {
+      const data = (event as BlobEvent).data;
+      if (data.size > 0 && session.socket.readyState === WebSocket.OPEN) {
+        session.socket.send(data);
       }
-      session.recorder = recorder;
-      recorder.addEventListener("dataavailable", (event) => {
-        const data = (event as BlobEvent).data;
-        if (data.size > 0 && session.socket.readyState === WebSocket.OPEN) {
-          session.socket.send(data);
-        }
+    });
+    recorder.addEventListener("error", () => {
+      abortSession(session, {
+        title: "Recording failed",
+        description: "The microphone stream stopped unexpectedly.",
       });
-      recorder.addEventListener("error", () => {
-        abortSession(session, {
-          title: "Recording failed",
-          description: "The microphone stream stopped unexpectedly.",
-        });
-      });
-      const startedAt = Date.now();
-      if (!unmountedRef.current) setElapsedMs(0);
-      session.elapsedTimer = setInterval(() => {
-        const elapsed = Date.now() - startedAt;
-        if (!unmountedRef.current) setElapsedMs(elapsed);
-        if (elapsed >= DICTATION_MAX_RECORDING_MS) stop();
-      }, CHUNK_MS);
-      recorder.start(CHUNK_MS);
-      transition("recording");
-    },
-    [abortSession, stop, transition],
-  );
+    });
+    const startedAt = Date.now();
+    if (!unmountedRef.current) setElapsedMs(0);
+    session.elapsedTimer = setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      if (!unmountedRef.current) setElapsedMs(elapsed);
+      if (elapsed >= DICTATION_MAX_RECORDING_MS) stop();
+    }, CHUNK_MS);
+    recorder.start(CHUNK_MS);
+    transition("recording");
+  };
 
-  const handleSocketMessage = useCallback(
-    (session: LiveSession, raw: unknown) => {
-      if (typeof raw !== "string") return;
-      const message = parseDeepgramMessage(raw);
-      if (message.kind === "ignored") return;
-      if (message.kind === "error") {
-        abortSession(session, { title: "Live transcription error", description: message.message });
-        return;
-      }
-      const step = reduceLiveTranscript(session.interim, message);
-      setInterim(session, step.interim);
-      if (step.commit !== null && !unmountedRef.current) onTranscriptRef.current(step.commit);
-    },
-    [abortSession, setInterim],
-  );
+  const handleSocketMessage = (session: LiveSession, raw: unknown) => {
+    if (typeof raw !== "string") return;
+    const message = parseDeepgramMessage(raw);
+    if (message.kind === "ignored") return;
+    if (message.kind === "error") {
+      abortSession(session, { title: "Live transcription error", description: message.message });
+      return;
+    }
+    const step = reduceLiveTranscript(session.interim, message);
+    setInterim(session, step.interim);
+    if (step.commit !== null && !unmountedRef.current) onTranscript(step.commit);
+  };
 
-  const handleSocketClose = useCallback(
-    (session: LiveSession, code: number, reason: string) => {
-      if (sessionRef.current !== session) return;
-      if (session.closing || code === 1000) {
-        finishSession(session);
-        return;
-      }
-      abortSession(
-        session,
-        describeLiveFailure({ connected: session.connected, code, reason, url: session.url }),
-      );
-    },
-    [abortSession, finishSession],
-  );
+  const handleSocketClose = (session: LiveSession, code: number, reason: string) => {
+    if (sessionRef.current !== session) return;
+    if (session.closing || code === 1000) {
+      finishSession(session);
+      return;
+    }
+    abortSession(
+      session,
+      describeLiveFailure({ connected: session.connected, code, reason, url: session.url }),
+    );
+  };
 
-  const start = useCallback(() => {
+  const start = () => {
     if (statusRef.current !== "idle" || sessionRef.current !== null) return;
-    const config = configRef.current;
+    const config = readConfig();
     if (config.apiKey === null) {
-      onErrorRef.current(MISSING_KEY_FAILURE);
+      onError(MISSING_KEY_FAILURE);
       return;
     }
     if (
@@ -279,7 +256,7 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
       typeof MediaRecorder === "undefined" ||
       typeof WebSocket === "undefined"
     ) {
-      onErrorRef.current({
+      onError({
         title: "Recording isn't available here",
         description: "This window has no microphone access. Use the desktop app.",
       });
@@ -290,7 +267,7 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
     try {
       url = buildDeepgramUrl(config);
     } catch {
-      onErrorRef.current({
+      onError({
         title: "Deepgram endpoint is not a valid URL",
         description: `"${config.url}" could not be parsed. Check Settings → Chat → Voice input.`,
       });
@@ -320,7 +297,7 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
       } catch (error) {
         if (sessionRef.current === placeholder) sessionRef.current = null;
         transition("idle");
-        if (placeholder.pending !== "cancel") onErrorRef.current(describeMicrophoneFailure(error));
+        if (placeholder.pending !== "cancel") onError(describeMicrophoneFailure(error));
         return;
       }
       const session = placeholder;
@@ -341,7 +318,7 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
         for (const track of stream.getTracks()) track.stop();
         sessionRef.current = null;
         transition("idle");
-        onErrorRef.current({
+        onError({
           title: "Couldn't connect to Deepgram",
           description: `${error instanceof Error ? error.message : "The connection failed."} Check Settings → Chat → Voice input.`,
         });
@@ -367,22 +344,24 @@ export function useLiveDictation(input: UseLiveDictationInput): LiveDictation {
         handleSocketClose(session, code, reason);
       });
     })();
-  }, [abortSession, beginRecording, handleSocketClose, handleSocketMessage, transition]);
+  };
 
-  const toggle = useCallback(() => {
+  const toggle = () => {
     const current = statusRef.current;
     if (current === "idle") start();
     else if (current === "recording" || current === "starting") stop();
-  }, [start, stop]);
+  };
 
+  const disposeDictation = useStableCallback(() => {
+    unmountedRef.current = true;
+    const session = sessionRef.current;
+    if (session) abortSession(session, null);
+  });
+  // oxlint-disable-next-line t3code/react-effect-budget -- the open microphone and socket belong to this hook and must be closed exactly when it unmounts
   useEffect(() => {
     unmountedRef.current = false;
-    return () => {
-      unmountedRef.current = true;
-      const session = sessionRef.current;
-      if (session) abortSession(session, null);
-    };
-  }, [abortSession]);
+    return disposeDictation;
+  }, [disposeDictation]);
 
   return { status, elapsedMs, interimText, toggle, start, stop, cancel };
 }
