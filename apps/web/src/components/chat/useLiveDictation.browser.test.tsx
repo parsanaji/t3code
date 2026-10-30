@@ -209,15 +209,6 @@ describe("useLiveDictation", () => {
     expect(screen.onInterim.mock.calls).toEqual([["hel"], ["hello"]]);
   });
 
-  it("reports an interim only when it changes", async () => {
-    await mount();
-    const { socket } = await startAndOpen();
-    await act(() => socket.message(results("hel", false)));
-    await act(() => socket.message(results("hel", false)));
-    await act(() => socket.message(results("hello", false)));
-    expect(onInterim.mock.calls).toEqual([["hel"], ["hello"]]);
-  });
-
   it("stop sends CloseStream, frees the mic, accepts the flushed final, then goes idle", async () => {
     using _browser = fakeAudioBrowser();
     await using screen = await mountDictation();
