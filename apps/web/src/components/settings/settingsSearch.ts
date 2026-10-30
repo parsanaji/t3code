@@ -560,6 +560,58 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["composer context window tokens usage meter indicator ring compact full access"],
   },
   {
+    id: "voice-input-mode",
+    title: "Dictation mode",
+    to: "/settings/chat",
+    searchTerms: [
+      "voice input dictation speech to text live streaming realtime batch after stop deepgram whisper",
+    ],
+  },
+  {
+    id: "voice-input-api-key",
+    title: "Dictation API key",
+    to: "/settings/chat",
+    searchTerms: [
+      "voice input dictation speech to text microphone mic whisper groq openai transcription api key record",
+    ],
+  },
+  {
+    id: "voice-input-endpoint",
+    title: "Dictation endpoint",
+    to: "/settings/chat",
+    searchTerms: [
+      "voice input dictation transcription base url endpoint openai compatible groq whisper server local",
+    ],
+  },
+  {
+    id: "voice-input-model",
+    title: "Dictation model",
+    to: "/settings/chat",
+    searchTerms: [
+      "voice input dictation transcription model whisper large v3 turbo gpt-4o transcribe",
+    ],
+  },
+  {
+    id: "voice-input-language",
+    title: "Dictation language",
+    to: "/settings/chat",
+    searchTerms: ["voice input dictation transcription language code english auto detect"],
+  },
+  {
+    id: "voice-input-deepgram-api-key",
+    title: "Deepgram API key",
+    to: "/settings/chat",
+    searchTerms: [
+      "voice input live dictation streaming speech to text deepgram nova api key realtime",
+    ],
+  },
+  {
+    id: "voice-input-deepgram-model",
+    title: "Deepgram model",
+    to: "/settings/chat",
+    searchTerms: ["voice input live dictation streaming deepgram model nova 3 nova-3 nova-2"],
+  },
+  {
     id: "send-shortcut",
     title: "Send shortcut",
     to: "/settings/chat",

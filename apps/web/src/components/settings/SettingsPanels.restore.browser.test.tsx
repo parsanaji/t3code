@@ -129,3 +129,36 @@ describe("restoring the chat background settings", () => {
     );
   });
 });
+
+describe("restoring the dictation settings", () => {
+  it.each([
+    ["voiceInputMode", "live", "Dictation mode"],
+    ["voiceInputDeepgramModel", "nova-2", "Deepgram model"],
+    ["voiceInputModel", "whisper-1", "Dictation model"],
+  ] as const)("restores %s when it is the only changed setting", async (key, value, label) => {
+    setup({ ...DEFAULT_UNIFIED_SETTINGS, [key]: value });
+    await using screen = await renderRestore();
+
+    expect(screen.restore.changedSettingLabels).toEqual([label]);
+    await act(() => screen.restore.restoreDefaults());
+
+    expect(state.update.mock.calls[0]?.[0][key]).toBe(DEFAULT_UNIFIED_SETTINGS[key]);
+  });
+
+  it("keeps the dictation API keys: they are credentials, not preferences", async () => {
+    setup({
+      ...DEFAULT_UNIFIED_SETTINGS,
+      voiceInputApiKey: "gsk_test",
+      voiceInputDeepgramApiKey: "dg_test",
+      voiceInputMode: "live",
+    });
+    await using screen = await renderRestore();
+
+    expect(screen.restore.changedSettingLabels).toEqual(["Dictation mode"]);
+    await act(() => screen.restore.restoreDefaults());
+
+    const patch = state.update.mock.calls[0]?.[0];
+    expect(patch).not.toHaveProperty("voiceInputApiKey");
+    expect(patch).not.toHaveProperty("voiceInputDeepgramApiKey");
+  });
+});

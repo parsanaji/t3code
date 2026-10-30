@@ -227,6 +227,73 @@ describe("ClientSettings composer context window", () => {
   });
 });
 
+describe("ClientSettings voice input", () => {
+  it("defaults to Groq Whisper with no key and English", () => {
+    const settings = decodeClientSettings({});
+    expect(settings.voiceInputApiKey).toBeNull();
+    expect(settings.voiceInputBaseUrl).toBe("https://api.groq.com/openai/v1");
+    expect(settings.voiceInputModel).toBe("whisper-large-v3-turbo");
+    expect(settings.voiceInputLanguage).toBe("en");
+  });
+
+  it("keeps a stored key, endpoint, model and auto-detect language", () => {
+    const settings = decodeClientSettings({
+      voiceInputApiKey: "gsk_test",
+      voiceInputBaseUrl: "http://127.0.0.1:8080/v1",
+      voiceInputModel: "gpt-4o-mini-transcribe",
+      voiceInputLanguage: null,
+    });
+    expect(settings.voiceInputApiKey).toBe("gsk_test");
+    expect(settings.voiceInputBaseUrl).toBe("http://127.0.0.1:8080/v1");
+    expect(settings.voiceInputModel).toBe("gpt-4o-mini-transcribe");
+    expect(settings.voiceInputLanguage).toBeNull();
+  });
+
+  it("rejects blank strings so a cleared field must be written as null", () => {
+    expect(() => decodeClientSettingsPatch({ voiceInputApiKey: "   " })).toThrow();
+    expect(() => decodeClientSettingsPatch({ voiceInputBaseUrl: "" })).toThrow();
+    expect(() => decodeClientSettingsPatch({ voiceInputModel: "" })).toThrow();
+    expect(decodeClientSettingsPatch({ voiceInputApiKey: null }).voiceInputApiKey).toBeNull();
+    expect(decodeClientSettingsPatch({ voiceInputLanguage: null }).voiceInputLanguage).toBeNull();
+  });
+});
+
+describe("ClientSettings live dictation", () => {
+  it("defaults to batch mode and Deepgram Nova-3 with no key", () => {
+    const settings = decodeClientSettings({});
+    expect(settings.voiceInputMode).toBe("batch");
+    expect(settings.voiceInputDeepgramApiKey).toBeNull();
+    expect(settings.voiceInputDeepgramModel).toBe("nova-3");
+    expect(settings.voiceInputDeepgramUrl).toBe("wss://api.deepgram.com/v1/listen");
+  });
+
+  it("keeps live mode, a stored key, model and a custom endpoint", () => {
+    const settings = decodeClientSettings({
+      voiceInputMode: "live",
+      voiceInputDeepgramApiKey: "dg_test",
+      voiceInputDeepgramModel: "nova-2",
+      voiceInputDeepgramUrl: "ws://127.0.0.1:8091/v1/listen",
+    });
+    expect(settings.voiceInputMode).toBe("live");
+    expect(settings.voiceInputDeepgramApiKey).toBe("dg_test");
+    expect(settings.voiceInputDeepgramModel).toBe("nova-2");
+    expect(settings.voiceInputDeepgramUrl).toBe("ws://127.0.0.1:8091/v1/listen");
+  });
+
+  it("accepts only the two modes and rejects blank Deepgram fields", () => {
+    for (const voiceInputMode of ["batch", "live"]) {
+      expect(decodeClientSettingsPatch({ voiceInputMode }).voiceInputMode).toBe(voiceInputMode);
+    }
+    expect(() => decodeClientSettingsPatch({ voiceInputMode: "stream" })).toThrow();
+    expect(() => decodeClientSettingsPatch({ voiceInputDeepgramApiKey: " " })).toThrow();
+    expect(() => decodeClientSettingsPatch({ voiceInputDeepgramModel: "" })).toThrow();
+    expect(() => decodeClientSettingsPatch({ voiceInputDeepgramUrl: "" })).toThrow();
+    expect(
+      decodeClientSettingsPatch({ voiceInputDeepgramApiKey: null }).voiceInputDeepgramApiKey,
+    ).toBeNull();
+  });
+});
+
 describe("ClientSettings chat background", () => {
   it("defaults to no image, a faint image and no blur", () => {
     const decoded = decodeClientSettings({});

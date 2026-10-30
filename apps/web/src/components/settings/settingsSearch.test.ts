@@ -144,6 +144,16 @@ describe("searchSettings", () => {
     expect(searchSettings("sidebar.toggle")[0]?.targetId).toBeUndefined();
   });
 
+  it.each([
+    ["deepgram", "voice-input-deepgram-api-key"],
+    ["live dictation", "voice-input-mode"],
+    ["nova", "voice-input-deepgram-model"],
+  ])("finds the live dictation settings for %s", (query, id) => {
+    expect(searchSettings(query)).toContainEqual(
+      expect.objectContaining({ id, to: "/settings/general" }),
+    );
+  });
+
   it("keeps catalog result ids unique", () => {
     const ids = SETTINGS_SEARCH_ITEMS.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);

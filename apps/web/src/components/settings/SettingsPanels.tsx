@@ -10,6 +10,7 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type SidebarProjectGroupingMode,
+  type VoiceInputMode,
 } from "@t3tools/contracts";
 import {
   DEFAULT_UNIFIED_SETTINGS,
@@ -537,6 +538,21 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? ["Thread title instructions"]
       : []),
+    ...(settings.voiceInputBaseUrl !== DEFAULT_UNIFIED_SETTINGS.voiceInputBaseUrl
+      ? ["Dictation endpoint"]
+      : []),
+    ...(settings.voiceInputModel !== DEFAULT_UNIFIED_SETTINGS.voiceInputModel
+      ? ["Dictation model"]
+      : []),
+    ...(settings.voiceInputLanguage !== DEFAULT_UNIFIED_SETTINGS.voiceInputLanguage
+      ? ["Dictation language"]
+      : []),
+    ...(settings.voiceInputMode !== DEFAULT_UNIFIED_SETTINGS.voiceInputMode
+      ? ["Dictation mode"]
+      : []),
+    ...(settings.voiceInputDeepgramModel !== DEFAULT_UNIFIED_SETTINGS.voiceInputDeepgramModel
+      ? ["Deepgram model"]
+      : []),
     ...getChangedBrowserSettingLabels(settings),
     ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess
       ? ["Agent browser access"]
@@ -614,6 +630,12 @@ export function useSettingsRestore(onRestored?: () => void) {
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerCollapseOnScroll: DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll,
       composerContextWindowEnabled: DEFAULT_UNIFIED_SETTINGS.composerContextWindowEnabled,
+      // The dictation API keys are credentials, not preferences; restoring defaults keeps them.
+      voiceInputBaseUrl: DEFAULT_UNIFIED_SETTINGS.voiceInputBaseUrl,
+      voiceInputModel: DEFAULT_UNIFIED_SETTINGS.voiceInputModel,
+      voiceInputLanguage: DEFAULT_UNIFIED_SETTINGS.voiceInputLanguage,
+      voiceInputMode: DEFAULT_UNIFIED_SETTINGS.voiceInputMode,
+      voiceInputDeepgramModel: DEFAULT_UNIFIED_SETTINGS.voiceInputDeepgramModel,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
@@ -1084,6 +1106,7 @@ export function ChatSettingsPanel() {
   ] as const;
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const liveDictation = settings.voiceInputMode === "live";
 
   return (
     <SettingsPageContainer>
@@ -1240,6 +1263,250 @@ export function ChatSettingsPanel() {
             }
           />
         </AdvancedSettings>
+      </SettingsSection>
+
+      <SettingsSection id="voice-input" title="Voice input">
+        <SettingsRow
+          {...searchableSetting("voice-input-mode")}
+          description={
+            liveDictation
+              ? "Words appear in the composer while you talk, streamed through Deepgram. Needs a Deepgram key below."
+              : "Click the microphone in the composer (or press the dictation shortcut) to record; the clip is transcribed when you stop. Uses the transcription key below."
+          }
+          resetAction={
+            settings.voiceInputMode !== DEFAULT_UNIFIED_SETTINGS.voiceInputMode ? (
+              <SettingResetButton
+                label="dictation mode"
+                onClick={() =>
+                  updateSettings({ voiceInputMode: DEFAULT_UNIFIED_SETTINGS.voiceInputMode })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.voiceInputMode}
+              onValueChange={(value) => {
+                updateSettings({ voiceInputMode: value as VoiceInputMode });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label="Dictation mode">
+                <SelectValue>{liveDictation ? "Live (Deepgram)" : "After stop"}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="batch">
+                  After stop
+                </SelectItem>
+                <SelectItem hideIndicator value="live">
+                  Live (Deepgram)
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("voice-input-deepgram-api-key")}
+          description={
+            <>
+              Used by live dictation. Deepgram gives new accounts free credit: create a key at{" "}
+              <a
+                href="https://console.deepgram.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                console.deepgram.com
+              </a>
+              . The key is stored only on this device.
+            </>
+          }
+          control={
+            <DraftInput
+              size="sm"
+              type="password"
+              className="w-full sm:w-72"
+              value={settings.voiceInputDeepgramApiKey ?? ""}
+              onCommit={(next) => {
+                const trimmed = next.trim();
+                updateSettings({ voiceInputDeepgramApiKey: trimmed.length > 0 ? trimmed : null });
+              }}
+              placeholder="Deepgram API key"
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Deepgram API key"
+            />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("voice-input-deepgram-model")}
+          description="Deepgram streaming model. nova-3 is the most accurate; nova-2 is cheaper."
+          resetAction={
+            settings.voiceInputDeepgramModel !==
+            DEFAULT_UNIFIED_SETTINGS.voiceInputDeepgramModel ? (
+              <SettingResetButton
+                label="Deepgram model"
+                onClick={() =>
+                  updateSettings({
+                    voiceInputDeepgramModel: DEFAULT_UNIFIED_SETTINGS.voiceInputDeepgramModel,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <DraftInput
+              size="sm"
+              className="w-full sm:w-72"
+              value={settings.voiceInputDeepgramModel}
+              onCommit={(next) => {
+                const trimmed = next.trim();
+                updateSettings({
+                  voiceInputDeepgramModel:
+                    trimmed.length > 0 ? trimmed : DEFAULT_UNIFIED_SETTINGS.voiceInputDeepgramModel,
+                });
+              }}
+              placeholder={DEFAULT_UNIFIED_SETTINGS.voiceInputDeepgramModel}
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Deepgram model"
+            />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("voice-input-api-key")}
+          description={
+            <>
+              Used by after-stop dictation. Groq is the default provider and has a free tier: create
+              a key at{" "}
+              <a
+                href="https://console.groq.com/keys"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                console.groq.com/keys
+              </a>
+              . The key is stored only on this device.
+            </>
+          }
+          control={
+            <DraftInput
+              size="sm"
+              type="password"
+              className="w-full sm:w-72"
+              value={settings.voiceInputApiKey ?? ""}
+              onCommit={(next) => {
+                const trimmed = next.trim();
+                updateSettings({ voiceInputApiKey: trimmed.length > 0 ? trimmed : null });
+              }}
+              placeholder="gsk_…"
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Dictation API key"
+            />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("voice-input-endpoint")}
+          description="API root of an OpenAI-compatible transcription service. Groq, OpenAI, or a local Whisper server all work."
+          resetAction={
+            settings.voiceInputBaseUrl !== DEFAULT_UNIFIED_SETTINGS.voiceInputBaseUrl ? (
+              <SettingResetButton
+                label="dictation endpoint"
+                onClick={() =>
+                  updateSettings({ voiceInputBaseUrl: DEFAULT_UNIFIED_SETTINGS.voiceInputBaseUrl })
+                }
+              />
+            ) : null
+          }
+          control={
+            <DraftInput
+              size="sm"
+              className="w-full sm:w-72"
+              value={settings.voiceInputBaseUrl}
+              onCommit={(next) => {
+                const trimmed = next.trim();
+                updateSettings({
+                  voiceInputBaseUrl:
+                    trimmed.length > 0 ? trimmed : DEFAULT_UNIFIED_SETTINGS.voiceInputBaseUrl,
+                });
+              }}
+              placeholder={DEFAULT_UNIFIED_SETTINGS.voiceInputBaseUrl}
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Dictation endpoint"
+            />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("voice-input-model")}
+          description="Model name the endpoint expects. whisper-large-v3-turbo on Groq is the fastest accurate choice; OpenAI uses gpt-4o-mini-transcribe."
+          resetAction={
+            settings.voiceInputModel !== DEFAULT_UNIFIED_SETTINGS.voiceInputModel ? (
+              <SettingResetButton
+                label="dictation model"
+                onClick={() =>
+                  updateSettings({ voiceInputModel: DEFAULT_UNIFIED_SETTINGS.voiceInputModel })
+                }
+              />
+            ) : null
+          }
+          control={
+            <DraftInput
+              size="sm"
+              className="w-full sm:w-72"
+              value={settings.voiceInputModel}
+              onCommit={(next) => {
+                const trimmed = next.trim();
+                updateSettings({
+                  voiceInputModel:
+                    trimmed.length > 0 ? trimmed : DEFAULT_UNIFIED_SETTINGS.voiceInputModel,
+                });
+              }}
+              placeholder={DEFAULT_UNIFIED_SETTINGS.voiceInputModel}
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Dictation model"
+            />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("voice-input-language")}
+          description="ISO 639-1 code such as en or de. Naming the language is faster and more accurate; leave it empty to let the model detect it."
+          resetAction={
+            settings.voiceInputLanguage !== DEFAULT_UNIFIED_SETTINGS.voiceInputLanguage ? (
+              <SettingResetButton
+                label="dictation language"
+                onClick={() =>
+                  updateSettings({
+                    voiceInputLanguage: DEFAULT_UNIFIED_SETTINGS.voiceInputLanguage,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <DraftInput
+              size="sm"
+              className="w-full sm:w-32"
+              value={settings.voiceInputLanguage ?? ""}
+              onCommit={(next) => {
+                const trimmed = next.trim().toLowerCase();
+                updateSettings({ voiceInputLanguage: trimmed.length > 0 ? trimmed : null });
+              }}
+              placeholder="auto"
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Dictation language"
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="follow-ups" title="Follow-ups">

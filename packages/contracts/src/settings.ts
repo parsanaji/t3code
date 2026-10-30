@@ -326,6 +326,19 @@ export type ModelPreferences = {
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
 };
 
+// Groq's hosted Whisper: free tier, and a short clip comes back in well under a second.
+export const DEFAULT_VOICE_INPUT_BASE_URL = "https://api.groq.com/openai/v1";
+export const DEFAULT_VOICE_INPUT_MODEL = "whisper-large-v3-turbo";
+export const DEFAULT_VOICE_INPUT_LANGUAGE = "en";
+
+// Live dictation streams the microphone to Deepgram over a WebSocket and
+// shows words while the user is still talking; batch posts the clip on stop.
+export const VoiceInputMode = Schema.Literals(["batch", "live"]);
+export type VoiceInputMode = typeof VoiceInputMode.Type;
+export const DEFAULT_VOICE_INPUT_MODE: VoiceInputMode = "batch";
+export const DEFAULT_VOICE_INPUT_DEEPGRAM_MODEL = "nova-3";
+export const DEFAULT_VOICE_INPUT_DEEPGRAM_URL = "wss://api.deepgram.com/v1/listen";
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -462,6 +475,36 @@ export const ClientSettingsSchema = Schema.Struct({
   // explicitly, which would otherwise keep this hidden for everyone.
   composerContextWindowEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  // Voice dictation: the composer records the microphone and posts the clip to
+  // an OpenAI-compatible `/audio/transcriptions` endpoint. The key lives only in
+  // this client's settings file; null means dictation is not set up yet.
+  voiceInputApiKey: Schema.NullOr(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  voiceInputBaseUrl: TrimmedNonEmptyString.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_VOICE_INPUT_BASE_URL)),
+  ),
+  voiceInputModel: TrimmedNonEmptyString.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_VOICE_INPUT_MODEL)),
+  ),
+  // ISO 639-1 code sent with each clip; null lets the model detect the language.
+  voiceInputLanguage: Schema.NullOr(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_VOICE_INPUT_LANGUAGE)),
+  ),
+  voiceInputMode: VoiceInputMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_VOICE_INPUT_MODE)),
+  ),
+  // Deepgram key for live mode; null means live dictation is not set up yet.
+  voiceInputDeepgramApiKey: Schema.NullOr(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  voiceInputDeepgramModel: TrimmedNonEmptyString.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_VOICE_INPUT_DEEPGRAM_MODEL)),
+  ),
+  // The listen endpoint without query parameters; overridable for a local mock.
+  voiceInputDeepgramUrl: TrimmedNonEmptyString.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_VOICE_INPUT_DEEPGRAM_URL)),
   ),
   composerCollapseOnScroll: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   composerRichTextEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -1697,6 +1740,14 @@ export const ClientSettingsPatch = Schema.Struct({
   planModeEnabled: Schema.optionalKey(Schema.Boolean),
   contextWindowMeterEnabled: Schema.optionalKey(Schema.Boolean),
   composerContextWindowEnabled: Schema.optionalKey(Schema.Boolean),
+  voiceInputApiKey: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  voiceInputBaseUrl: Schema.optionalKey(TrimmedNonEmptyString),
+  voiceInputModel: Schema.optionalKey(TrimmedNonEmptyString),
+  voiceInputLanguage: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  voiceInputMode: Schema.optionalKey(VoiceInputMode),
+  voiceInputDeepgramApiKey: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  voiceInputDeepgramModel: Schema.optionalKey(TrimmedNonEmptyString),
+  voiceInputDeepgramUrl: Schema.optionalKey(TrimmedNonEmptyString),
   composerCollapseOnScroll: Schema.optionalKey(Schema.Boolean),
   composerRichTextEnabled: Schema.optionalKey(Schema.Boolean),
   sendShortcut: Schema.optionalKey(Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"])),

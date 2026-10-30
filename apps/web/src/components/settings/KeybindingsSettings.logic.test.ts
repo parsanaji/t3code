@@ -14,6 +14,7 @@ import {
   parseWhenExpressionDraft,
   shortcutToKeybindingInput,
   whenAstToExpression,
+  commandLabel,
 } from "./KeybindingsSettings.logic";
 
 describe("KeybindingsSettings.logic", () => {
@@ -221,6 +222,10 @@ describe("KeybindingsSettings.logic", () => {
         },
       },
     });
+  });
+
+  it("labels the dictation command", () => {
+    expect(commandLabel("composer.dictate")).toBe("Composer: Start or Stop Dictation");
   });
 
   it("reports conflicting shortcuts that share an active when context", () => {
