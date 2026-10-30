@@ -150,7 +150,7 @@ describe("searchSettings", () => {
     ["nova", "voice-input-deepgram-model"],
   ])("finds the live dictation settings for %s", (query, id) => {
     expect(searchSettings(query)).toContainEqual(
-      expect.objectContaining({ id, to: "/settings/general" }),
+      expect.objectContaining({ id, to: "/settings/chat" }),
     );
   });
 
