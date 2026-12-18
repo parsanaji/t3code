@@ -12,12 +12,27 @@ import { parse as parseYamlDocument } from "yaml";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
+import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
+
 type ClaudeSkillScope = "user" | "project";
 
 type ClaudeSkillRoot = {
   readonly directory: string;
   readonly scope: ClaudeSkillScope;
   readonly prefix?: string;
+  readonly synced?: boolean;
+};
+
+/** A folder of `.md` commands, or one `.md` command file. */
+type ClaudeCommandRoot = {
+  readonly path: string;
+  readonly scope: ClaudeSkillScope;
+  readonly prefix?: string;
+};
+
+type ClaudePluginRoots = {
+  readonly skills: ReadonlyArray<ClaudeSkillRoot>;
+  readonly commands: ReadonlyArray<ClaudeCommandRoot>;
 };
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
@@ -214,6 +229,8 @@ const SkillSettings = fromLenientJson(
   Schema.Struct({
     skillOverrides: Schema.optional(Schema.Record(Schema.String, SkillOverrideValue)),
     enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    syncClaudeAiPlugins: Schema.optional(Schema.Unknown),
+    syncClaudeAiSkills: Schema.optional(Schema.Unknown),
   }),
 );
 const decodeSkillSettings = Schema.decodeUnknownEffect(SkillSettings);
@@ -245,7 +262,11 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   const platform = yield* HostProcess.Platform;
   const overridesByName = new Map<string, SkillOverride>();
   const enabledPlugins = new Map<string, boolean>();
+  let syncedPluginsHidden = false;
+  let syncedSkillsHidden = false;
   const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
+  const projectSettingsPath =
+    cwd === undefined ? undefined : path.join(cwd, ".claude", "settings.json");
 
   for (const settingsPath of skillOverrideSettingsPaths(
     path,
@@ -282,9 +303,21 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
         enabledPlugins.delete(key);
       }
     }
+    // Claude ignores these switches in shared project settings, and honors only false.
+    if (parsed?.syncClaudeAiPlugins === false && settingsPath !== projectSettingsPath) {
+      syncedPluginsHidden = true;
+    }
+    if (parsed?.syncClaudeAiSkills === false && settingsPath !== projectSettingsPath) {
+      syncedSkillsHidden = true;
+    }
   }
 
-  return { skillOverrides: overridesByName, enabledPlugins };
+  return {
+    skillOverrides: overridesByName,
+    enabledPlugins,
+    syncedPluginsHidden,
+    syncedSkillsHidden,
+  };
 });
 
 const InstalledPlugins = Schema.fromJsonString(
@@ -301,18 +334,170 @@ const PluginManifest = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.optional(Schema.NonEmptyString),
     skills: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+    // Unknown so the object form, which names no files to list, keeps the manifest readable.
+    commands: Schema.optional(Schema.Unknown),
   }),
 );
+
+const SyncedPlugins = Schema.fromJsonString(
+  Schema.Struct({ plugins: Schema.Array(Schema.Unknown) }),
+);
+const decodeSyncedPlugin = Schema.decodeUnknownOption(
+  Schema.Struct({
+    pluginId: Schema.String,
+    name: Schema.String,
+    generation: Schema.optional(Schema.Number),
+  }),
+);
+const ACCOUNT_UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Claude compares plugin names case-insensitively. */
+function pluginNameKey(name: string): string {
+  return name.normalize("NFC").toLowerCase();
+}
+
+/** Claude's folder for a synced row: reserved characters become `_`, trailing dots and spaces go. */
+function syncedPluginDirectoryName(name: string): string {
+  const replaced = name.replace(/[<>:"|?*\\/]/g, "_");
+  let end = replaced.length;
+  while (end > 0 && (replaced[end - 1] === "." || replaced[end - 1] === " ")) end--;
+  return replaced.slice(0, end);
+}
 
 function isInsideDirectory(path: Path.Path, directory: string, candidate: string): boolean {
   const relative = path.relative(directory, candidate);
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function* (
+const readPluginManifest = Effect.fn("readPluginManifest")(function* (pluginPath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fileSystem
+    .readFileString(path.join(pluginPath, ".claude-plugin", "plugin.json"))
+    .pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(PluginManifest)),
+      Effect.orElseSucceed(() => undefined),
+    );
+});
+
+/** Declared paths that exist inside the install, through symlinks too, as the native loader requires. */
+const containedPluginPaths = Effect.fn("containedPluginPaths")(function* (
+  installPath: string,
+  declared: ReadonlyArray<string>,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const canonicalInstallPath = yield* fileSystem
+    .realPath(installPath)
+    .pipe(Effect.orElseSucceed(() => undefined));
+  const contained: Array<string> = [];
+  for (const relative of declared) {
+    const candidate = path.resolve(installPath, relative);
+    if (!isInsideDirectory(path, installPath, candidate) || canonicalInstallPath === undefined) {
+      continue;
+    }
+    const canonicalCandidate = yield* fileSystem
+      .realPath(candidate)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (
+      canonicalCandidate !== undefined &&
+      isInsideDirectory(path, canonicalInstallPath, canonicalCandidate)
+    ) {
+      contained.push(candidate);
+    }
+  }
+  return contained;
+});
+
+function declaredPaths(value: unknown): ReadonlyArray<string> {
+  if (typeof value === "string") return [value];
+  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+}
+
+const pluginRoots = Effect.fn("pluginRoots")(function* (
+  installPath: string,
+  scope: ClaudeSkillScope,
+  prefix: string,
+  manifest: typeof PluginManifest.Type | undefined,
+): Effect.fn.Return<ClaudePluginRoots, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const skills: Array<ClaudeSkillRoot> = [];
+  const defaultDirectory = path.join(installPath, "skills");
+  const hasDefaultDirectory = yield* fileSystem
+    .exists(defaultDirectory)
+    .pipe(Effect.orElseSucceed(() => false));
+  if (hasDefaultDirectory) skills.push({ directory: defaultDirectory, scope, prefix });
+  const declared = manifest?.skills;
+  if (declared === undefined && !hasDefaultDirectory) {
+    const hasRootSkill = yield* fileSystem
+      .exists(path.join(installPath, "SKILL.md"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (hasRootSkill) skills.push({ directory: installPath, scope, prefix });
+  }
+  for (const directory of yield* containedPluginPaths(installPath, declaredPaths(declared))) {
+    skills.push({ directory, scope, prefix });
+  }
+
+  // Declared command paths add to the default `commands/` folder rather than replacing it.
+  const commandPaths = [
+    path.join(installPath, "commands"),
+    ...(yield* containedPluginPaths(installPath, declaredPaths(manifest?.commands))),
+  ];
+  return {
+    skills,
+    commands: commandPaths.map((commandPath) => ({ path: commandPath, scope, prefix })),
+  };
+});
+
+/** The `<org>_<account>` folder Claude syncs the signed-in account's claude.ai plugins into. */
+const resolveSyncedBucket = Effect.fn("resolveSyncedBucket")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  configDirPath: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  const accountConfigPath = yield* claudeAccountConfigPath(
+    config.homePath.trim() || environment.CLAUDE_CONFIG_DIR?.trim() ? configDirPath : undefined,
+  );
+  const account = yield* readClaudeOauthAccount(accountConfigPath);
+  const organizationId = environment.CLAUDE_CODE_ORGANIZATION_UUID ?? account?.organizationUuid;
+  // A stored claude.ai login names its own account; an injected token uses the env account.
+  const environmentAccountId = environment.CLAUDE_CODE_ACCOUNT_UUID;
+  const accountId =
+    account !== undefined && !environment.CLAUDE_CODE_OAUTH_TOKEN
+      ? typeof account.accountUuid === "string"
+        ? account.accountUuid
+        : undefined
+      : environmentAccountId && ACCOUNT_UUID_PATTERN.test(environmentAccountId)
+        ? environmentAccountId
+        : "unbound";
+  if (
+    !organizationId ||
+    !accountId ||
+    !ACCOUNT_UUID_PATTERN.test(organizationId) ||
+    (accountId !== "unbound" && !ACCOUNT_UUID_PATTERN.test(accountId))
+  ) {
+    return undefined;
+  }
+  return `${organizationId.toLowerCase()}_${accountId.toLowerCase()}`;
+});
+
+const hasBucketMarker = Effect.fn("hasBucketMarker")(function* (
+  syncedPath: string,
+  bucket: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fileSystem
+    .exists(path.join(syncedPath, `.bucket-${bucket}`))
+    .pipe(Effect.orElseSucceed(() => false));
+});
+
+const discoverPluginRoots = Effect.fn("discoverPluginRoots")(function* (
   configDirPath: string,
   cwd: string | undefined,
   enabledPlugins: ReadonlyMap<string, boolean>,
+  syncedBucket: string | undefined,
   environment: NodeJS.ProcessEnv,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -328,8 +513,9 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
       Effect.flatMap(Schema.decodeUnknownEffect(InstalledPlugins)),
       Effect.orElseSucceed(() => undefined),
     );
-  if (installed === undefined) return [];
-  const roots: Array<ClaudeSkillRoot> = [];
+  const skills: Array<ClaudeSkillRoot> = [];
+  const commands: Array<ClaudeCommandRoot> = [];
+  const claimedPluginNames = new Set<string>();
   // The CLI's process.cwd() resolves symlinks; registry projectPath values remain lexical.
   const workspace =
     cwd === undefined
@@ -338,7 +524,7 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
   const repositoryRoot =
     workspace === undefined ? undefined : yield* findPluginRepositoryRoot(workspace);
 
-  for (const [key, entries] of Object.entries(installed.plugins).sort()) {
+  for (const [key, entries] of Object.entries(installed?.plugins ?? {}).sort()) {
     if (enabledPlugins.get(key) !== true) continue;
     const applicable = yield* Effect.filter(
       entries.flatMap((entry) => Option.toArray(decodeInstalledPlugin(entry))),
@@ -363,49 +549,100 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
     if (!install) continue;
     const scope = install.scope === "user" || install.scope === "managed" ? "user" : "project";
     const installPath = path.resolve(cwd ?? ".", install.installPath);
-    const manifest = yield* fileSystem
-      .readFileString(path.join(installPath, ".claude-plugin", "plugin.json"))
-      .pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(PluginManifest)),
-        Effect.orElseSucceed(() => undefined),
-      );
+    const manifest = yield* readPluginManifest(installPath);
     const prefix = manifest?.name ?? key.split("@")[0];
     if (!prefix) continue;
-
-    const defaultDirectory = path.join(installPath, "skills");
-    const hasDefaultDirectory = yield* fileSystem
-      .exists(defaultDirectory)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (hasDefaultDirectory) roots.push({ directory: defaultDirectory, scope, prefix });
-    const declared = manifest?.skills;
-    if (declared === undefined && !hasDefaultDirectory) {
-      const hasRootSkill = yield* fileSystem
-        .exists(path.join(installPath, "SKILL.md"))
-        .pipe(Effect.orElseSucceed(() => false));
-      if (hasRootSkill) roots.push({ directory: installPath, scope, prefix });
-    }
-
-    const canonicalInstallPath = yield* fileSystem
-      .realPath(installPath)
-      .pipe(Effect.orElseSucceed(() => undefined));
-    for (const relative of typeof declared === "string" ? [declared] : (declared ?? [])) {
-      const directory = path.resolve(installPath, relative);
-      if (!isInsideDirectory(path, installPath, directory) || canonicalInstallPath === undefined) {
-        continue;
-      }
-      const canonicalDirectory = yield* fileSystem
-        .realPath(directory)
-        .pipe(Effect.orElseSucceed(() => undefined));
-      // The native loader rejects manifest roots that escape through a symlink, too.
-      if (
-        canonicalDirectory !== undefined &&
-        isInsideDirectory(path, canonicalInstallPath, canonicalDirectory)
-      ) {
-        roots.push({ directory, scope, prefix });
-      }
-    }
+    // A registry record whose install is gone loads nothing and claims no namespace.
+    if (Option.isSome(existing)) claimedPluginNames.add(pluginNameKey(prefix));
+    const roots = yield* pluginRoots(installPath, scope, prefix, manifest);
+    skills.push(...roots.skills);
+    commands.push(...roots.commands);
   }
-  return roots;
+  if (syncedBucket === undefined) return { skills, commands };
+
+  const syncedPath = path.join(configDirPath, "plugins", "synced");
+  const bucketPath = path.join(syncedPath, syncedBucket);
+  const disabledSyncedPlugins = new Set(
+    [...enabledPlugins].flatMap(([pluginKey, enabled]) =>
+      !enabled && pluginKey.endsWith("@synced") ? [pluginNameKey(pluginKey.slice(0, -7))] : [],
+    ),
+  );
+  if (!(yield* hasBucketMarker(syncedPath, syncedBucket))) return { skills, commands };
+  const synced = yield* fileSystem.readFileString(path.join(bucketPath, "manifest.json")).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(SyncedPlugins)),
+    Effect.orElseSucceed(() => undefined),
+  );
+  for (const row of synced?.plugins ?? []) {
+    const plugin = Option.getOrUndefined(decodeSyncedPlugin(row));
+    const directoryName = plugin === undefined ? "" : syncedPluginDirectoryName(plugin.name);
+    if (!plugin || !directoryName || directoryName.startsWith(".")) continue;
+    const generation = plugin.generation;
+    // Each sync writes a `~g<n>` folder; the manifest's generation names the live one.
+    const pluginPath = path.join(
+      bucketPath,
+      generation !== undefined && Number.isInteger(generation) && generation >= 2
+        ? `${directoryName}~g${generation}`
+        : directoryName,
+    );
+    const manifest = yield* readPluginManifest(pluginPath);
+    const prefix = manifest?.name ?? directoryName;
+    // An installed plugin of the same name, then the first synced row, holds the namespace.
+    const nameKey = pluginNameKey(prefix);
+    if (claimedPluginNames.has(nameKey) || disabledSyncedPlugins.has(nameKey)) continue;
+    claimedPluginNames.add(nameKey);
+    const roots = yield* pluginRoots(pluginPath, "user", prefix, manifest);
+    skills.push(...roots.skills);
+    commands.push(...roots.commands);
+  }
+  return { skills, commands };
+});
+
+const SYNCED_SKILL_PREFIX = "anthropic-skills";
+
+const discoverSyncedSkillRoot = Effect.fn("discoverSyncedSkillRoot")(function* (
+  configDirPath: string,
+  bucket: string | undefined,
+) {
+  const path = yield* Path.Path;
+  const syncedPath = path.join(configDirPath, "skills", "synced");
+  if (bucket === undefined || !(yield* hasBucketMarker(syncedPath, bucket))) return [];
+  return [
+    {
+      directory: path.join(syncedPath, bucket),
+      scope: "user" as const,
+      prefix: SYNCED_SKILL_PREFIX,
+      synced: true,
+    },
+  ];
+});
+
+/** Command files under a root as name segments: `sub/name.md` is `sub:name`. */
+const listCommandFiles = Effect.fn("listCommandFiles")(function* (commandPath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const info = yield* fileSystem.stat(commandPath).pipe(Effect.orElseSucceed(() => undefined));
+  const relativeFiles =
+    info?.type === "File"
+      ? [path.basename(commandPath)]
+      : info?.type === "Directory"
+        ? yield* fileSystem
+            .readDirectory(commandPath, { recursive: true })
+            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+        : [];
+  return [...relativeFiles]
+    .filter((relative) => relative.toLowerCase().endsWith(".md"))
+    .sort()
+    .flatMap((relative) => {
+      const segments = relative.slice(0, -3).split(/[\\/]/);
+      // A skill folder's SKILL.md is not a command named `SKILL`.
+      if (segments.some((segment) => !segment.trim()) || segments.at(-1) === "SKILL") return [];
+      return [
+        {
+          file: info?.type === "File" ? commandPath : path.join(commandPath, relative),
+          segments,
+        },
+      ];
+    });
 });
 
 const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(function* (
@@ -427,7 +664,10 @@ const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(funct
   return path.join(home, ".claude");
 });
 
-/** First name wins, matching Claude Code's precedence of user skills over project skills. */
+/**
+ * First name wins: user skills, project skills, then plugins, and skills before commands.
+ * Synced claude.ai skills answer to their bare name unless another entry claims it.
+ */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
@@ -435,11 +675,27 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const configDirPath = yield* resolveClaudeConfigDirPath(config, environment ?? process.env, cwd);
-  const { skillOverrides, enabledPlugins } = yield* readSkillSettings(
+  const env = environment ?? process.env;
+  const configDirPath = yield* resolveClaudeConfigDirPath(config, env, cwd);
+  const { skillOverrides, enabledPlugins, syncedPluginsHidden, syncedSkillsHidden } =
+    yield* readSkillSettings(configDirPath, cwd, env);
+  const syncedFolderExists = (kind: "plugins" | "skills") =>
+    fileSystem
+      .exists(path.join(configDirPath, kind, "synced"))
+      .pipe(Effect.orElseSucceed(() => false));
+  const loadSyncedPlugins = !syncedPluginsHidden && (yield* syncedFolderExists("plugins"));
+  const loadSyncedSkills = !syncedSkillsHidden && (yield* syncedFolderExists("skills"));
+  // Most installs have no synced folder; skip reading `.claude.json` for them.
+  const syncedBucket =
+    loadSyncedPlugins || loadSyncedSkills
+      ? yield* resolveSyncedBucket(config, configDirPath, env)
+      : undefined;
+  const plugins = yield* discoverPluginRoots(
     configDirPath,
     cwd,
-    environment ?? process.env,
+    enabledPlugins,
+    loadSyncedPlugins ? syncedBucket : undefined,
+    env,
   );
 
   const additionalDirectory = parseCliArgs(config.launchArgs ?? "").flags["add-dir"];
@@ -458,18 +714,55 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
           },
         ]
       : []),
-    ...(yield* discoverPluginSkillRoots(
-      configDirPath,
-      cwd,
-      enabledPlugins,
-      environment ?? process.env,
-    )),
+    // Ahead of plugins: Claude Code reserves `anthropic-skills:` names for synced skills.
+    ...(loadSyncedSkills ? yield* discoverSyncedSkillRoot(configDirPath, syncedBucket) : []),
+    ...plugins.skills,
+  ];
+  const commandRoots: ReadonlyArray<ClaudeCommandRoot> = [
+    { path: path.join(configDirPath, "commands"), scope: "user" },
+    ...(cwd ? [{ path: path.join(cwd, ".claude", "commands"), scope: "project" as const }] : []),
+    ...plugins.commands,
   ];
 
   const skillsByName = new Map<string, ServerProviderSkill>();
+  const syncedSkillNames = new Map<string, string>();
+  const addEntry = (
+    name: string,
+    entryPath: string,
+    scope: ClaudeSkillScope,
+    frontmatter: SkillFrontmatter,
+    override: SkillOverride | undefined,
+  ) => {
+    const userInvocationOnly =
+      (frontmatter.kind === "parsed" && frontmatter.userInvocationOnly === true) ||
+      override?.userInvocationOnly === true;
+    skillsByName.set(name, {
+      name,
+      path: entryPath,
+      enabled: override?.enabled ?? true,
+      scope,
+      ...(frontmatter.kind === "parsed" && frontmatter.description
+        ? { description: frontmatter.description }
+        : {}),
+      ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
+      ...(frontmatter.kind === "parsed" && frontmatter.userInvocable === false
+        ? { userInvocable: false }
+        : {}),
+    });
+  };
+  // Advertise only exact native names the shared composer grammar can invoke.
+  const isInvocable = (name: string) => {
+    const [mention] = `$${name}`.matchAll(SKILL_MENTION_PATTERN);
+    return mention?.[2] === name;
+  };
+  const isReservedName = (name: string | undefined) =>
+    name?.toLowerCase() === SYNCED_SKILL_PREFIX ||
+    name?.toLowerCase().startsWith(`${SYNCED_SKILL_PREFIX}:`) === true;
+
   for (const root of roots) {
     const singleSkill =
       root.prefix !== undefined &&
+      !root.synced &&
       (yield* fileSystem
         .exists(path.join(root.directory, "SKILL.md"))
         .pipe(Effect.orElseSucceed(() => false)));
@@ -498,40 +791,64 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
       const directoryName = entry.trim();
       if (!directoryName) continue;
       let name = directoryName;
-      if (root.prefix) {
+      if (!root.prefix) {
+        // Claude Code refuses local skills that claim the synced namespace by folder or name.
+        const declaredName = frontmatter.kind === "parsed" ? frontmatter.name : undefined;
+        if (isReservedName(directoryName) || isReservedName(declaredName)) continue;
+      } else {
         // Native folder skills use their folder; only a single SKILL.md uses its name field.
         const declaredName = singleSkill && frontmatter.kind === "parsed" ? frontmatter.name : "";
         const unprefixedName = declaredName?.startsWith(`${root.prefix}:`)
           ? declaredName.slice(root.prefix.length + 1)
           : declaredName;
-        name = `${root.prefix}:${(unprefixedName || entry).replace(/[^a-zA-Z0-9_-]/g, "-")}`;
-        // Advertise only exact native names the shared composer grammar can invoke.
-        const [mention] = `$${name}`.matchAll(SKILL_MENTION_PATTERN);
-        if (mention?.[2] !== name) continue;
+        name = `${root.prefix}:${root.synced ? entry : (unprefixedName || entry).replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+        if (!isInvocable(name)) continue;
       }
 
       if (skillsByName.has(name)) {
         continue;
       }
 
-      const override = root.prefix ? undefined : skillOverrides.get(name);
-      const userInvocationOnly =
-        (frontmatter.kind === "parsed" && frontmatter.userInvocationOnly === true) ||
-        override?.userInvocationOnly === true;
-      skillsByName.set(name, {
-        name,
-        path: skillPath,
-        enabled: override?.enabled ?? true,
-        scope: root.scope,
-        ...(frontmatter.kind === "parsed" && frontmatter.description
-          ? { description: frontmatter.description }
-          : {}),
-        ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
-        ...(frontmatter.kind === "parsed" && frontmatter.userInvocable === false
-          ? { userInvocable: false }
-          : {}),
-      });
+      // Plugin skills ignore skillOverrides; synced skills honor their prefixed or bare name.
+      const override = !root.prefix
+        ? skillOverrides.get(name)
+        : root.synced
+          ? (skillOverrides.get(name) ?? skillOverrides.get(directoryName))
+          : undefined;
+      if (root.synced) syncedSkillNames.set(name, directoryName);
+      addEntry(name, skillPath, root.scope, frontmatter, override);
     }
+  }
+
+  for (const root of commandRoots) {
+    for (const { file, segments } of yield* listCommandFiles(root.path)) {
+      const name = [...(root.prefix ? [root.prefix] : []), ...segments].join(":");
+      if (skillsByName.has(name) || !isInvocable(name)) continue;
+      if (!root.prefix && isReservedName(name)) continue;
+      const contents = yield* fileSystem
+        .readFileString(file)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (contents === undefined) continue;
+      const frontmatter = parseSkillFrontmatter(contents);
+      if (frontmatter.kind === "malformed") continue;
+      const override = root.prefix ? undefined : skillOverrides.get(name);
+      addEntry(name, file, root.scope, frontmatter, override);
+    }
+  }
+
+  // Claude lists a synced skill bare unless another entry's name, or its last segment, is that name.
+  const claimedBareNames = new Set(
+    [...skillsByName.keys()].flatMap((name) =>
+      syncedSkillNames.has(name)
+        ? []
+        : [name.toLowerCase(), name.slice(name.lastIndexOf(":") + 1).toLowerCase()],
+    ),
+  );
+  for (const [prefixedName, bareName] of syncedSkillNames) {
+    const skill = skillsByName.get(prefixedName);
+    if (!skill || claimedBareNames.has(bareName.toLowerCase()) || !isInvocable(bareName)) continue;
+    skillsByName.delete(prefixedName);
+    skillsByName.set(bareName, { ...skill, name: bareName });
   }
 
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
